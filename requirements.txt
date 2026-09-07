@@ -1,0 +1,23 @@
+# Multi-Agent Research Assistant — Dependencies
+
+# LLM & Agent orchestration
+langchain-groq>=0.3.0
+langchain-core>=0.3.0
+langgraph>=0.4.0
+
+# Academic API access
+arxiv>=2.1.0
+requests>=2.31.0
+
+# PDF parsing
+pypdf>=4.0.0
+
+# RAG / Vector DB
+chromadb>=1.0.0
+numpy>=1.24.0
+
+# Frontend
+streamlit>=1.38.0
+
+# Config
+python-dotenv>=1.0.0

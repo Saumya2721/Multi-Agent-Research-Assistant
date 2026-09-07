@@ -1,0 +1,52 @@
+# Environment and API Keys (CRITICAL)
+.env
+.env.*
+!.env.example
+*.env
+
+# SQLite & Local Databases / Caches
+*.db
+*.sqlite
+*.sqlite3
+research_cache.db
+
+# Vector Stores & Local RAG Data
+chroma_data/
+chromadb/
+.chroma/
+
+# Python Bytecode and Caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Streamlit Local Configurations and Secrets
+.streamlit/secrets.toml
+
+# IDE & Editor Configurations
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Operating System Files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs & Diagnostics
+*.log
+logs/
