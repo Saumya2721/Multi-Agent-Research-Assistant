@@ -1,97 +1,91 @@
 # 🔬 Multi-Agent Research Assistant
 
-An autonomous multi-agent research assistant powered by **LangGraph**, **Groq (Llama-3.1)**, and **Chroma Cloud RAG**, featuring an interactive **Streamlit** UI.
+An end-to-end multi-agent research assistant powered by **LangGraph**, **Jev API** (decisions), **Groq** (generation), **Chroma Cloud RAG**, **FastAPI**, **Redis**, **Supabase** (Auth + Postgres), and a **React** frontend.
 
-The assistant takes any research topic, fetches academic papers from **arXiv**, **Semantic Scholar**, and **CrossRef**, extracts full texts, synthesizes cross-paper insights, verifies quotes, indexes documents into Chroma Cloud, and enables interactive follow-up Q&A.
+The assistant takes any research topic, plans academic queries, fetches papers from **arXiv**, **Semantic Scholar**, and **CrossRef**, downloads and parses open-access PDFs, synthesizes cross-paper insights, verifies verbatim quotes, indexes chunks into run-scoped Chroma Cloud collections, and supports grounded follow-up Q&A.
 
 ---
 
 ## 🏗️ Architecture
 
 ```mermaid
-flowchart TD
-    Start([User Topic]) --> Orchestrator[1. Orchestrator Agent<br/>Generates 2-4 Search Queries]
-    Orchestrator --> Retrieval[2. Retrieval Agent<br/>arXiv + Semantic Scholar + CrossRef<br/>Deduplication & Ranking]
-    Retrieval -->|Insufficient Papers & Retries Left| Retry[Increment Retry Count]
-    Retry --> Orchestrator
-    Retrieval -->|Sufficient Papers| Fulltext[3. Full-Text Fetch Agent<br/>PDF Download & Section Parsing]
-    
-    subgraph Parallel Execution
-        Fulltext --> Summarizer[4a. Summarizer Agent<br/>Per-Paper TL;DR + Synthesis]
-        Summarizer --> QuoteExtractor[4b. Quote Extractor<br/>Exact Verbatim Substring Verification]
-        Fulltext --> RAGIndexer[4c. RAG Indexer<br/>Chunking + HF BGE Embeddings]
-        RAGIndexer --> ChromaCloud[(Chroma Cloud<br/>Vector Store)]
-    end
-    
-    QuoteExtractor --> Merge[Merge Branches]
-    ChromaCloud --> Merge
-    Merge --> Formatter[5. Formatter Agent<br/>APA Citations & Markdown Report]
-    Formatter --> Finish([Interactive Streamlit UI & RAG Chat])
+flowchart LR
+    UI["React SPA (frontend/)"] -->|HTTPS + Bearer JWT| API["FastAPI (backend/api/)"]
+    API -->|Auth + Persistence| Supa[(Supabase Auth & Postgres)]
+    API -->|Enqueue run_id| Redis[(Redis Queue)]
+    Redis -->|Dequeue| Worker["Worker (backend/jobs/worker.py)"]
+    Worker --> Graph["LangGraph (llm/pipeline/graph.py)"]
+    Graph -->|Decisions| Jev[Jev API]
+    Graph -->|Generation| Groq[Groq LLM]
+    Graph -->|Embeddings & Vectors| Chroma[(Chroma Cloud)]
 ```
 
 ---
 
 ## 🚀 Quick Start
 
-### 1. Clone & Install Dependencies
+### 1. Configure Environment Variables
+
+Copy `.env.example` to `.env` (and `frontend/.env.example` to `frontend/.env`):
 
 ```bash
-git clone https://github.com/<your-username>/multi-agent-research-assistant.git
-cd multi-agent-research-assistant
+# Root .env
+GROQ_API_KEY=...
+TYPESAFE_API_KEY=...          # Jev API key for decisions (falls back deterministically if unset)
+HF_API_KEY=...
+CHROMA_API_KEY=...
+SUPABASE_URL=https://<ref>.supabase.co
+SUPABASE_ANON_KEY=...
+SUPABASE_SERVICE_ROLE_KEY=...
+SUPABASE_JWT_SECRET=...
+REDIS_URL=redis://localhost:6379/0
+```
+
+Apply the Postgres migration in [supabase/migrations/20261216000001_initial_schema.sql](file:///c:/Users/LENOVO/Documents/Multi-Agent%20Research%20Assistant/supabase/migrations/20261216000001_initial_schema.sql) to your Supabase project (see [supabase/README.md](file:///c:/Users/LENOVO/Documents/Multi-Agent%20Research%20Assistant/supabase/README.md)).
+
+### 2. Run with Docker Compose
+
+```bash
+docker compose up --build
+```
+
+- Frontend: `http://localhost:5173`
+- Backend API: `http://localhost:8000` (see [backend/api/API.md](file:///c:/Users/LENOVO/Documents/Multi-Agent%20Research%20Assistant/backend/api/API.md))
+
+### 3. Local Development (Without Docker)
+
+```bash
+# Python dependencies
 pip install -r requirements.txt
+
+# 1) Start FastAPI
+uvicorn backend.api.app:app --reload --port 8000
+
+# 2) Start Redis worker
+python -m backend.jobs.worker
+
+# 3) Start React frontend
+cd frontend && npm install && npm run dev
 ```
 
-### 2. Configure Environment Keys
-
-Create a `.env` file based on `.env.example`:
+### 4. CLI & Evaluation
 
 ```bash
-# Windows PowerShell
-copy .env.example .env
-
-# Linux / macOS
-cp .env.example .env
-```
-
-Populate your keys in `.env`:
-
-```ini
-# Required: LLM & Reasoning (free tier available at https://console.groq.com)
-GROQ_API_KEY=gsk_...
-
-# Required: Vector Embeddings (free token at https://huggingface.co/settings/tokens)
-HF_API_KEY=hf_...
-
-# Required: Cloud Vector Database (from https://trychroma.com)
-CHROMA_API_KEY=ck-...
-CHROMA_TENANT=your_tenant_id_or_default
-CHROMA_DATABASE=your_database_name
-```
-
-### 3. Launch the Application
-
-Start the Streamlit interface using the root launcher:
-
-```bash
-python main.py
-```
-
-*(Alternatively, run directly via `python -m streamlit run frontend/app.py`)*
-
-### 4. CLI Research Run (Optional)
-
-To run a headless research task directly in your terminal:
-
-```bash
+# Headless CLI research run
 python main.py --topic "Retrieval Augmented Generation"
+
+# Retrieval Recall@k & citation-judge calibration benchmark
+python -m llm.eval.benchmark
 ```
 
-### 5. Automated Pipeline Smoke Test
-
-Validate the full agent handoff loop and verification logic:
+### 5. Run Tests
 
 ```bash
-python test_pipeline.py
+# Python unit tests (backend, llm, supabase)
+python -m unittest discover -s tests -v
+
+# Frontend tests & production build
+cd frontend && npm test && npm run build
 ```
 
 ---
@@ -99,50 +93,26 @@ python test_pipeline.py
 ## 📂 Project Structure
 
 ```
-├── main.py                     # Unified entry point (CLI launcher & UI runner)
+├── main.py                     # CLI launcher & dev helper
+├── docker-compose.yml          # Redis, FastAPI, worker, and React Nginx stack
 ├── requirements.txt            # Python dependencies
-├── test_pipeline.py            # End-to-end integration & validation test
-├── .env.example                # Environment variables template
-├── .gitignore                  # Git ignore rules for keys, caches & venvs
+├── AGENTS.md                   # Repo-wide agent & contributor conventions
+├── README.md
 │
-├── frontend/                   # 🖥️ Presentation Layer
-│   ├── __init__.py
-│   └── app.py                  # Streamlit UI, status tracker, paper cards & Q&A chat
-│
-└── backend/                    # Application entry points
-    └── research.py
-
-llm/                    # ⚙️ Core Research Engine
-    ├── __init__.py
-    ├── config.py               # Centralized configuration & environment loader
-    ├── state.py                # LangGraph ResearchState TypedDict schema
-    ├── graph.py                # LangGraph StateGraph orchestration & parallel edges
-    │
-    ├── agents/                 # 🤖 Autonomous Agents
-    │   ├── __init__.py
-    │   ├── orchestrator.py     # Query formulation & strategy planning
-    │   ├── retrieval.py        # Multi-source paper search & deduplication
-    │   ├── fulltext.py         # PDF downloading & text extraction
-    │   ├── summarizer.py       # Paper summaries & cross-paper synthesis
-    │   ├── quote_extractor.py  # Verbatim quote extraction with strict verification
-    │   └── formatter.py        # APA citation builder & final report assembly
-    │
-    ├── rag/                    # 📚 RAG & Semantic Search
-    │   ├── __init__.py
-    │   ├── indexer.py          # Document chunking, HF embeddings & Chroma Cloud ingestion
-    │   └── query.py            # Context retrieval & follow-up Q&A with dynamic size guards
-    │
-    └── cache/                  # 💾 Caching Subsystem
-        ├── __init__.py
-        └── cache.py            # SQLite caching layer for API calls, parsed PDFs, & reports
+├── frontend/                   # React (JS/JSX + Vite) SPA & Nginx Dockerfile
+├── backend/                    # FastAPI service, auth, Redis jobs, persistence
+│   ├── api/                    # HTTP routes, schemas, API.md
+│   ├── core/                   # Backend config & Supabase JWT verification
+│   ├── jobs/                   # Redis queue & worker loop
+│   └── services/               # Supabase/InMemory store & pipeline entry points
+├── llm/                        # LangGraph engine & evaluation
+│   ├── core/                   # Settings & ResearchState schema
+│   ├── pipeline/               # Compiled LangGraph StateGraph
+│   ├── agents/                 # Orchestrator, retrieval, fulltext, summarizer, quotes, formatter
+│   ├── providers/              # Jev API decision boundary with deterministic fallbacks
+│   ├── rag/                    # Run-scoped Chroma Cloud indexer & follow-up query
+│   ├── cache/                  # Local SQLite cache for CLI/dev
+│   └── eval/                   # Recall@k & citation-support judge calibration
+├── supabase/                   # Postgres schema migrations & setup guide
+└── tests/                      # Unit tests per module & live smoke test
 ```
-
----
-
-## ⚡ Key Capabilities
-
-- **Parallel Fan-Out Execution**: LangGraph executes summarization and Chroma Cloud RAG indexing simultaneously, minimizing execution time.
-- **Zero Local Model Compute**: Embeddings use Hugging Face Inference API (`bge-small-en-v1.5`), reasoning uses Groq LLM, and vector storage runs on Chroma Cloud.
-- **Strict Anti-Hallucination Guardrails**: Quotes extracted from papers are verified via exact substring checks against the original extracted paper text.
-- **Resilient API Handling**: Built-in exponential backoff retry mechanisms navigate Groq TPM limits, and payload truncation guards prevent RAG context overflow errors.
-- **SQLite Performance Cache**: Caches raw API queries, downloads, and parsed PDFs locally (`research_cache.db`) to conserve API tokens and accelerate repeat queries.
