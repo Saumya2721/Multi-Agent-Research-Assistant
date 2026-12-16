@@ -109,7 +109,10 @@ python test_pipeline.py
 │   ├── __init__.py
 │   └── app.py                  # Streamlit UI, status tracker, paper cards & Q&A chat
 │
-└── backend/                    # ⚙️ Core Research Engine
+└── backend/                    # Application entry points
+    └── research.py
+
+llm/                    # ⚙️ Core Research Engine
     ├── __init__.py
     ├── config.py               # Centralized configuration & environment loader
     ├── state.py                # LangGraph ResearchState TypedDict schema

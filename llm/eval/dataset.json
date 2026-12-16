@@ -1,0 +1,51 @@
+{
+  "retrieval_cases": [
+    {
+      "query": "retrieval augmented generation dense passage retrieval",
+      "relevant_ids": ["lewis2020rag", "karpukhin2020dpr"],
+      "retrieved_ids": ["lewis2020rag", "vaswani2017attention", "karpukhin2020dpr", "devlin2019bert"]
+    },
+    {
+      "query": "reinforcement learning from human feedback alignment",
+      "relevant_ids": ["ouyang2022instructgpt", "christiano2017rlhf"],
+      "retrieved_ids": ["ouyang2022instructgpt", "christiano2017rlhf", "schulman2017ppo"]
+    },
+    {
+      "query": "graph neural networks message passing",
+      "relevant_ids": ["kipf2017gcn", "gilmer2017mpnn"],
+      "retrieved_ids": ["velickovic2018gat", "kipf2017gcn", "hamilton2017graphsage", "gilmer2017mpnn"]
+    }
+  ],
+  "citation_support_examples": [
+    {
+      "claim": "RAG combines parametric memory with non-parametric Wikipedia dense retrieval.",
+      "excerpt": "We explore RAG models where the parametric memory is a pre-trained seq2seq model and the non-parametric memory is a dense vector index of Wikipedia.",
+      "human_grade": 1
+    },
+    {
+      "claim": "InstructGPT uses RLHF to align language models with user intent.",
+      "excerpt": "We show that fine-tuning with human feedback (RLHF) aligns language models with user intent across a wide range of tasks.",
+      "human_grade": 1
+    },
+    {
+      "claim": "DPR outperforms BM25 on open-domain question answering benchmarks.",
+      "excerpt": "Our dense passage retriever (DPR) substantially outperforms a strong Lucene-BM25 system on open-domain QA datasets.",
+      "human_grade": 1
+    },
+    {
+      "claim": "RAG does not use any external retrieval index.",
+      "excerpt": "RAG models combine pre-trained parametric memory with a non-parametric external dense retrieval index.",
+      "human_grade": 0
+    },
+    {
+      "claim": "Graph convolutional networks require quadratic time in dataset size.",
+      "excerpt": "We introduce a scalable approach for semi-supervised learning on graph-structured data based on localized first-order approximations.",
+      "human_grade": 0
+    },
+    {
+      "claim": "Transformers rely exclusively on recurrent neural networks for sequence modeling.",
+      "excerpt": "We propose the Transformer, a model architecture eschewing recurrence and instead relying entirely on an attention mechanism.",
+      "human_grade": 0
+    }
+  ]
+}

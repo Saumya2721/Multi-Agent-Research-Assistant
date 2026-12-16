@@ -23,7 +23,7 @@ if str(ROOT_DIR) not in sys.path:
 
 
 def run_cli(topic: str):
-    from backend.graph import research_graph
+    from backend.services.research import run_research
 
     print(f"\n🔬 Starting Multi-Agent Research on: '{topic}'\n" + "=" * 60)
     initial_state = {
@@ -42,7 +42,7 @@ def run_cli(topic: str):
         "status": "starting",
     }
 
-    result = research_graph.invoke(initial_state)
+    result = run_research(initial_state)
     print("\n" + "=" * 60)
     print(result.get("final_output", "No output generated."))
     print("=" * 60)
@@ -51,8 +51,9 @@ def run_cli(topic: str):
 
 
 def launch_ui():
-    ui_path = ROOT_DIR / "frontend" / "app.py"
-    subprocess.run([sys.executable, "-m", "streamlit", "run", str(ui_path)])
+    frontend_dir = ROOT_DIR / "frontend"
+    print(f"Starting React frontend from {frontend_dir} (or run `npm run dev` in frontend/)...")
+    subprocess.run(["npm", "run", "dev"], cwd=str(frontend_dir), shell=True)
 
 
 def main():

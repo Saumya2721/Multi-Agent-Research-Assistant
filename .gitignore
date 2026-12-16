@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!**/.env.example
 *.env
 
 # SQLite & Local Databases / Caches
@@ -46,6 +47,10 @@ venv.bak/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Node / Frontend builds
+node_modules/
+dist/
 
 # Logs & Diagnostics
 *.log
