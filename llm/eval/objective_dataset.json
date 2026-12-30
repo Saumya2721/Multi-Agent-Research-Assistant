@@ -1,0 +1,65 @@
+{
+  "dataset_version": "v1.0",
+  "cases": [
+    {
+      "name": "duplicate_doi_no_change_suppressed",
+      "objective_id": "obj-eval-1",
+      "previous_paper_keys": ["doi:10.1000/rag.1"],
+      "current_papers": [
+        {"canonical_key": "doi:10.1000/rag.1", "title": "RAG Base", "relevance_score": 0.9}
+      ],
+      "revised_findings": [],
+      "disagreements": [],
+      "notification_policy": {"on_new_paper": true, "on_contradiction": true, "min_relevance": 0.5},
+      "expected_new_paper_keys": [],
+      "expected_material_change": false,
+      "expected_should_notify": false
+    },
+    {
+      "name": "new_relevant_paper_triggers_alert",
+      "objective_id": "obj-eval-2",
+      "previous_paper_keys": ["doi:10.1000/rag.1"],
+      "current_papers": [
+        {"canonical_key": "doi:10.1000/rag.1", "title": "RAG Base", "relevance_score": 0.9},
+        {"canonical_key": "doi:10.1000/rag.2", "title": "RAG Self-Check", "relevance_score": 0.85}
+      ],
+      "revised_findings": [],
+      "disagreements": [],
+      "notification_policy": {"on_new_paper": true, "on_contradiction": true, "min_relevance": 0.5},
+      "expected_new_paper_keys": ["doi:10.1000/rag.2"],
+      "expected_material_change": true,
+      "expected_should_notify": true
+    },
+    {
+      "name": "low_relevance_paper_does_not_spam",
+      "objective_id": "obj-eval-3",
+      "previous_paper_keys": ["doi:10.1000/rag.1"],
+      "current_papers": [
+        {"canonical_key": "doi:10.1000/rag.1", "title": "RAG Base", "relevance_score": 0.9},
+        {"canonical_key": "doi:10.1000/noise.9", "title": "Unrelated Note", "relevance_score": 0.2}
+      ],
+      "revised_findings": [],
+      "disagreements": [],
+      "notification_policy": {"on_new_paper": true, "on_contradiction": true, "min_relevance": 0.6},
+      "expected_new_paper_keys": [],
+      "expected_material_change": false,
+      "expected_should_notify": false
+    },
+    {
+      "name": "contradiction_triggers_alert_even_without_new_paper",
+      "objective_id": "obj-eval-4",
+      "previous_paper_keys": ["doi:10.1000/rag.1"],
+      "current_papers": [
+        {"canonical_key": "doi:10.1000/rag.1", "title": "RAG Base", "relevance_score": 0.9}
+      ],
+      "revised_findings": [
+        {"finding_id": "f1", "statement": "RAG lowers errors", "status": "challenged"}
+      ],
+      "disagreements": ["Study B reports no reduction on medical QA."],
+      "notification_policy": {"on_new_paper": false, "on_contradiction": true, "min_relevance": 0.5},
+      "expected_new_paper_keys": [],
+      "expected_material_change": true,
+      "expected_should_notify": true
+    }
+  ]
+}

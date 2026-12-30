@@ -10,8 +10,16 @@ from langchain_groq import ChatGroq
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from llm.core.config import settings
+from llm.memory import MemoryContextAssembler, TokenBudget
 from llm.providers.jev import get_jev_client
-from llm.rag.indexer import get_or_create_collection, _embed_texts
+from llm.rag.embeddings import embeddings_configured, missing_embedding_config_reason
+from llm.rag.indexer import (
+    _embed_texts,
+    _get_supabase_client,
+    active_vector_store,
+    build_collection_name,
+    get_or_create_collection,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +45,13 @@ def query_papers(
     top_k: int = 5,
     run_id: str | None = None,
     collection_name: str | None = None,
+    model: str | None = None,
+    chat_history: list[dict] | None = None,
+    existing_summary: str = "",
+    long_term_memories: list[str] | None = None,
+    thread_id: str | None = None,
+    budget: TokenBudget | None = None,
+    expertise_level: str = "intermediate",
 ) -> dict:
     """
     Query the RAG index for a follow-up question.
@@ -48,17 +63,19 @@ def query_papers(
             "error": str | None,
         }
     """
-    missing_keys = []
-    if not settings.hf_api_key:
-        missing_keys.append("HF_API_KEY")
-    if not settings.chroma_api_key:
-        missing_keys.append("CHROMA_API_KEY")
+    store = active_vector_store()
+    missing_reasons: list[str] = []
+    if not embeddings_configured():
+        missing_reasons.append(missing_embedding_config_reason())
+    if store == "none":
+        missing_reasons.append("No vector store configured (Supabase pgvector or CHROMA_API_KEY).")
 
-    if missing_keys:
+    if missing_reasons:
+        err = " ".join(missing_reasons)
         return {
-            "answer": f"RAG is not available — {', '.join(missing_keys)} not set.",
+            "answer": f"RAG is not available — {err}",
             "sources": [],
-            "error": f"{', '.join(missing_keys)} not set",
+            "error": err,
         }
 
     try:
@@ -71,16 +88,6 @@ def query_papers(
             }
         retrieval_query = routing.get("rewritten_query") or question
 
-        collection = get_or_create_collection(topic, run_id=run_id, collection_name=collection_name)
-
-        # Check if collection has any documents
-        if collection.count() == 0:
-            return {
-                "answer": "No papers have been indexed for this run yet.",
-                "sources": [],
-                "error": None,
-            }
-
         # Embed the (optionally rewritten) question
         query_embedding = _embed_texts([retrieval_query])
         if not query_embedding:
@@ -90,69 +97,114 @@ def query_papers(
                 "error": "Embedding failed",
             }
 
-        # Query ChromaDB
-        results = collection.query(
-            query_embeddings=query_embedding,
-            n_results=min(top_k, collection.count()),
-            include=["documents", "metadatas", "distances"],
-        )
-
-        # Extract sources
         sources = []
         context_parts = []
+        target_collection = collection_name or build_collection_name(topic, run_id=run_id)
 
-        documents = results.get("documents", [[]])[0]
-        metadatas = results.get("metadatas", [[]])[0]
-        distances = results.get("distances", [[]])[0]
-
-        for doc, meta, dist in zip(documents, metadatas, distances):
-            similarity = 1 - dist  # cosine distance → similarity
-            source = {
-                "title": meta.get("title", "Unknown"),
-                "section": meta.get("section", "Unknown"),
-                "text": doc,
-                "score": round(similarity, 3),
-            }
-            sources.append(source)
-            context_parts.append(
-                f"[From: {source['title']} — {source['section']}]\n{doc}"
+        if store == "pgvector":
+            rpc_resp = _get_supabase_client().rpc(
+                "match_rag_chunks",
+                {
+                    "p_collection_name": target_collection,
+                    "p_query_embedding": query_embedding[0],
+                    "p_match_count": top_k,
+                },
+            ).execute()
+            rows = rpc_resp.data or []
+            if not rows:
+                return {
+                    "answer": "No papers have been indexed for this run yet.",
+                    "sources": [],
+                    "error": None,
+                }
+            for row in rows:
+                source = {
+                    "title": row.get("title", "Unknown"),
+                    "section": row.get("section", "Unknown"),
+                    "text": row.get("content", ""),
+                    "score": round(float(row.get("similarity", 0.0)), 3),
+                }
+                sources.append(source)
+                context_parts.append(
+                    f"[From: {source['title']} — {source['section']}]\n{source['text']}"
+                )
+        else:
+            collection = get_or_create_collection(topic, run_id=run_id, collection_name=target_collection)
+            if collection.count() == 0:
+                return {
+                    "answer": "No papers have been indexed for this run yet.",
+                    "sources": [],
+                    "error": None,
+                }
+            results = collection.query(
+                query_embeddings=query_embedding,
+                n_results=min(top_k, collection.count()),
+                include=["documents", "metadatas", "distances"],
             )
+            documents = results.get("documents", [[]])[0]
+            metadatas = results.get("metadatas", [[]])[0]
+            distances = results.get("distances", [[]])[0]
+            for doc, meta, dist in zip(documents, metadatas, distances):
+                similarity = 1 - dist  # cosine distance → similarity
+                source = {
+                    "title": meta.get("title", "Unknown"),
+                    "section": meta.get("section", "Unknown"),
+                    "text": doc,
+                    "score": round(similarity, 3),
+                }
+                sources.append(source)
+                context_parts.append(
+                    f"[From: {source['title']} — {source['section']}]\n{doc}"
+                )
 
-        # Generate answer using Groq LLM
-        context = "\n\n---\n\n".join(context_parts)
+        # Assemble token-budgeted multi-turn context (memories + summary + recent history + RAG excerpts)
+        raw_rag_context = "\n\n---\n\n".join(context_parts)
+        selected_model = model or settings.model
+        assembler = MemoryContextAssembler(budget=budget)
+        mem_ctx = assembler.assemble(
+            thread_id=thread_id or run_id or "default",
+            raw_messages=chat_history or [],
+            rag_context=raw_rag_context,
+            existing_summary=existing_summary,
+            long_term_memories=long_term_memories,
+            model=selected_model,
+        )
+        conversation_block = assembler.format_prompt_sections(mem_ctx)
+        safe_context = mem_ctx.rag_context
 
         llm = ChatGroq(
-            model=settings.model,
+            model=selected_model,
             api_key=settings.groq_api_key,
             temperature=0.3,
         )
 
-        # Truncate context to a safe maximum to prevent 413 Request Entity Too Large
-        max_context_length = 6000
-        safe_context = context[:max_context_length]
+        level_hint = {
+            "beginner": "Explain simply in plain language for a beginner and briefly define jargon.",
+            "advanced": "Respond with technical rigor, focusing on assumptions, trade-offs, and quantitative details.",
+        }.get((expertise_level or "intermediate").strip().lower(), "")
+        sys_prompt = f"{SYSTEM_PROMPT}\n\n{level_hint}".strip() if level_hint else SYSTEM_PROMPT
 
+        max_context_length = len(safe_context) or 6000
         max_retries = 3
         response = None
         for attempt in range(max_retries):
             try:
+                user_sections = []
+                if conversation_block:
+                    user_sections.append(conversation_block)
+                user_sections.append(f"Context from retrieved paper excerpts:\n\n{safe_context}")
+                user_sections.append(f"Question: {question}")
                 response = llm.invoke([
-                    SystemMessage(content=SYSTEM_PROMPT),
-                    HumanMessage(content=f"""Context from retrieved paper excerpts:
-
-{safe_context}
-
----
-
-Question: {question}
-"""),
+                    SystemMessage(content=sys_prompt),
+                    HumanMessage(content="\n\n---\n\n".join(user_sections)),
                 ])
                 break
             except Exception as e:
                 err_str = str(e)
                 if "413" in err_str or "too large" in err_str.lower():
                     logger.warning(f"413 Request Entity Too Large (attempt {attempt+1}). Truncating context further.")
-                    max_context_length //= 2
-                    safe_context = context[:max_context_length]
+                    max_context_length = max(500, max_context_length // 2)
+                    safe_context = safe_context[:max_context_length]
                 elif "429" in err_str and attempt < max_retries - 1:
                     logger.warning(f"Rate limited (429). Retrying in {2 ** attempt + 1}s...")
                     import time
@@ -162,12 +214,28 @@ Question: {question}
                         raise e
 
         answer = response.content.strip()
-        logger.info(f"RAG query answered: {question[:60]}... ({len(sources)} sources)")
+        logger.info(
+            "RAG query answered: %s... (%s sources, %s tokens)",
+            question[:60],
+            len(sources),
+            mem_ctx.total_tokens,
+        )
 
         return {
             "answer": answer,
             "sources": sources,
             "error": None,
+            "memory_meta": {
+                "total_tokens": mem_ctx.total_tokens,
+                "budget_remaining": mem_ctx.budget_remaining,
+                "max_total_tokens": assembler.budget.max_total_tokens,
+                "is_truncated": mem_ctx.is_truncated,
+                "has_summary": bool(mem_ctx.summary),
+                "summary": mem_ctx.summary,
+                "summary_updated": mem_ctx.summary_updated,
+                "summary_through_message_id": mem_ctx.summary_through_message_id,
+                "memories_used": len(mem_ctx.memories),
+            },
         }
 
     except Exception as e:

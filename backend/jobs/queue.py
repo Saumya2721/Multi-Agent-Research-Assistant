@@ -23,7 +23,14 @@ class RedisRunQueue:
 
     def _get_client(self) -> redis.Redis:
         if self._client is None:
-            self._client = redis.Redis.from_url(self.url, decode_responses=True)
+            self._client = redis.Redis.from_url(
+                self.url,
+                decode_responses=True,
+                socket_connect_timeout=10,
+                socket_timeout=35,  # must exceed BRPOP timeout (Upstash TLS proxies)
+                socket_keepalive=True,
+                health_check_interval=30,
+            )
         return self._client
 
     def ping(self) -> bool:
@@ -36,8 +43,11 @@ class RedisRunQueue:
     def enqueue(self, payload: dict[str, Any]) -> None:
         self._get_client().lpush(self.queue_key, json.dumps(payload))
 
-    def dequeue(self, timeout_seconds: int = 5) -> dict[str, Any] | None:
-        item = self._get_client().brpop(self.queue_key, timeout=timeout_seconds)
+    def dequeue(self, timeout_seconds: int = 20) -> dict[str, Any] | None:
+        try:
+            item = self._get_client().brpop(self.queue_key, timeout=timeout_seconds)
+        except redis.exceptions.TimeoutError:
+            return None
         if not item:
             return None
         _, raw = item

@@ -1,27 +1,64 @@
 """
 RAG Indexer Agent
 Runs in parallel with the summarization pipeline.
-Chunks papers by section, generates embeddings via HuggingFace Inference API,
-and stores them in ChromaDB for follow-up question answering.
+Chunks papers by section, generates embeddings (Cloudflare Workers AI or
+HuggingFace Inference API), and stores them in Supabase pgvector (preferred)
+or ChromaDB Cloud for follow-up question answering.
 """
 
 import hashlib
 import logging
+import os
 import re
 from typing import Any
 
 import chromadb
-from chromadb.config import Settings as ChromaSettings
-import requests
 
 from llm.core.config import settings
 from llm.core.state import ResearchState
+from llm.rag.embeddings import (
+    active_embedding_model,
+    embed_texts,
+    embeddings_configured,
+    missing_embedding_config_reason,
+)
 
 logger = logging.getLogger(__name__)
 
-# ── ChromaDB Client ──────────────────────────────────────────────────────────
+# ── Vector Store Selection (Supabase pgvector preferred; Chroma optional) ────
 
 _chroma_client: chromadb.ClientAPI | None = None
+_supabase_client: Any = None
+
+
+def _supabase_configured() -> bool:
+    return bool(os.getenv("SUPABASE_URL") and os.getenv("SUPABASE_SERVICE_ROLE_KEY"))
+
+
+def active_vector_store() -> str:
+    """Return the active RAG backend: 'pgvector', 'chroma', or 'none'."""
+    mode = (settings.vector_store or "auto").strip().lower()
+    if mode == "pgvector":
+        return "pgvector" if _supabase_configured() else "none"
+    if mode == "chroma":
+        return "chroma" if settings.chroma_api_key else "none"
+    if _supabase_configured():
+        return "pgvector"
+    if settings.chroma_api_key:
+        return "chroma"
+    return "none"
+
+
+def _get_supabase_client() -> Any:
+    global _supabase_client
+    if _supabase_client is None:
+        from supabase import create_client
+
+        _supabase_client = create_client(
+            os.getenv("SUPABASE_URL", ""),
+            os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""),
+        )
+    return _supabase_client
 
 
 def _get_chroma_client() -> chromadb.ClientAPI:
@@ -65,8 +102,19 @@ def get_or_create_collection(topic: str, run_id: str | None = None, collection_n
 
 
 def delete_collection(collection_name: str) -> None:
-    """Delete a run-scoped ChromaDB collection during cascade cleanup."""
-    if not settings.chroma_api_key or not collection_name:
+    """Delete a run-scoped RAG collection/namespace during cascade cleanup."""
+    if not collection_name:
+        return
+    store = active_vector_store()
+    if store == "pgvector":
+        try:
+            _get_supabase_client().table("rag_chunks").delete().eq(
+                "collection_name", collection_name
+            ).execute()
+        except Exception as exc:
+            logger.warning("Failed to delete pgvector chunks for %s: %s", collection_name, exc)
+        return
+    if not settings.chroma_api_key:
         return
     try:
         client = _get_chroma_client()
@@ -75,65 +123,12 @@ def delete_collection(collection_name: str) -> None:
         logger.warning("Failed to delete Chroma collection %s: %s", collection_name, exc)
 
 
-# ── HuggingFace Embeddings ───────────────────────────────────────────────────
-
-HF_EMBED_URL = "https://api-inference.huggingface.co/pipeline/feature-extraction/"
+# ── Embeddings (Cloudflare Workers AI preferred; HuggingFace fallback) ───────
 
 
 def _embed_texts(texts: list[str]) -> list[list[float]]:
-    """
-    Generate embeddings using the HuggingFace Inference API.
-    Uses BAAI/bge-small-en-v1.5 — fast, 384-dim, excellent for semantic search.
-    """
-    if not texts:
-        return []
-
-    model_id = settings.hf_embedding_model
-    api_key = settings.hf_api_key
-
-    if not api_key:
-        logger.error("HF_API_KEY not set — cannot generate embeddings")
-        return []
-
-    url = f"{HF_EMBED_URL}{model_id}"
-    headers = {"Authorization": f"Bearer {api_key}"}
-
-    all_embeddings: list[list[float]] = []
-
-    # Batch in groups of 32 to stay within API limits
-    batch_size = 32
-    for i in range(0, len(texts), batch_size):
-        batch = texts[i : i + batch_size]
-
-        try:
-            resp = requests.post(
-                url,
-                headers=headers,
-                json={"inputs": batch, "options": {"wait_for_model": True}},
-                timeout=60,
-            )
-            resp.raise_for_status()
-            embeddings = resp.json()
-
-            # The API returns list[list[float]] for batch inputs
-            for emb in embeddings:
-                if isinstance(emb, list) and len(emb) > 0:
-                    # Handle nested structure — some models return [[vec]]
-                    if isinstance(emb[0], list):
-                        # Mean pooling across tokens
-                        import numpy as np
-                        all_embeddings.append(
-                            np.mean(emb, axis=0).tolist()
-                        )
-                    else:
-                        all_embeddings.append(emb)
-
-        except Exception as e:
-            logger.error(f"HF embedding API error (batch {i}): {e}")
-            # Return zero vectors as fallback so we don't break the pipeline
-            all_embeddings.extend([[0.0] * 384] * len(batch))
-
-    return all_embeddings
+    """Generate embeddings using the configured embedding provider."""
+    return embed_texts(texts)
 
 
 # ── Section-Aware Chunking ───────────────────────────────────────────────────
@@ -295,48 +290,146 @@ def _index_chunks(collection: chromadb.Collection, chunks: list[dict]) -> int:
     return total
 
 
+def _index_chunks_pgvector(
+    collection_name: str,
+    chunks: list[dict],
+    run_id: str,
+    user_id: str | None = None,
+) -> int:
+    """Embed and upsert chunks into Supabase pgvector `public.rag_chunks`."""
+    if not chunks:
+        return 0
+
+    texts = [c["text"] for c in chunks]
+    embeddings = _embed_texts(texts)
+    if not embeddings or len(embeddings) != len(texts):
+        raise RuntimeError(f"Embedding count mismatch: {len(embeddings)} vs {len(texts)} texts")
+
+    rows: list[dict] = []
+    for chunk, vec in zip(chunks, embeddings):
+        chunk_key = hashlib.md5(
+            f"{chunk['paper_id']}_{chunk['section']}_{chunk['chunk_index']}".encode()
+        ).hexdigest()
+        row: dict[str, Any] = {
+            "run_id": run_id,
+            "collection_name": collection_name,
+            "chunk_key": chunk_key,
+            "paper_id": str(chunk["paper_id"]),
+            "title": chunk["title"],
+            "section": chunk["section"],
+            "chunk_index": int(chunk["chunk_index"]),
+            "content": chunk["text"],
+            "embedding": vec,
+        }
+        if user_id:
+            row["user_id"] = user_id
+        rows.append(row)
+
+    client = _get_supabase_client()
+    batch_size = 50
+    total = 0
+    for i in range(0, len(rows), batch_size):
+        batch = rows[i : i + batch_size]
+        client.table("rag_chunks").upsert(
+            batch, on_conflict="collection_name,chunk_key"
+        ).execute()
+        total += len(batch)
+    return total
+
+
 # ── LangGraph Node ────────────────────────────────────────────────────────────
 
 
 def index_papers_for_rag(state: ResearchState) -> dict:
     """
-    LangGraph node: papers_with_text → indexed in ChromaDB.
+    LangGraph node: papers_with_text → indexed in Supabase pgvector (or ChromaDB).
     Runs in PARALLEL with the summarizer — does not block the main pipeline.
     """
     papers = state.get("papers_with_text", [])
     topic = state.get("topic", "research")
     run_id = state.get("run_id")
+    user_id = state.get("user_id")
     collection_name = state.get("rag_collection") or build_collection_name(topic, run_id=run_id)
-    errors: list[str] = []
 
-    missing_keys = []
-    if not settings.hf_api_key:
-        missing_keys.append("HF_API_KEY")
-    if not settings.chroma_api_key:
-        missing_keys.append("CHROMA_API_KEY")
+    store = active_vector_store()
+    missing_reasons: list[str] = []
+    if not embeddings_configured():
+        missing_reasons.append(missing_embedding_config_reason())
+    if store == "none":
+        missing_reasons.append("No vector store configured (Supabase pgvector or CHROMA_API_KEY).")
+    elif store == "pgvector" and not run_id:
+        missing_reasons.append("pgvector indexing requires run_id.")
 
-    if missing_keys:
-        msg = f"RAG indexing skipped: {', '.join(missing_keys)} not set."
+    if missing_reasons:
+        msg = f"RAG indexing skipped: {' '.join(missing_reasons)}"
         logger.warning(msg)
-        return {"rag_indexed": False, "rag_chunk_count": 0, "errors": [msg], "status": "rag_skipped"}
+        return {
+            "rag_indexed": False,
+            "rag_status": "skipped",
+            "rag_skip_reason": msg,
+            "rag_chunk_count": 0,
+            "branch_statuses": {"rag_indexing": "skipped"},
+            "errors": [msg],
+            "status": "rag_skipped",
+        }
 
-    logger.info(f"RAG indexing {len(papers)} papers for topic: {topic!r}")
+    if not papers:
+        msg = "RAG indexing skipped: no papers available to index."
+        logger.info(msg)
+        return {
+            "rag_indexed": False,
+            "rag_status": "skipped",
+            "rag_skip_reason": msg,
+            "rag_chunk_count": 0,
+            "branch_statuses": {"rag_indexing": "not_applicable"},
+            "status": "rag_skipped",
+        }
+
+    logger.info(
+        "RAG indexing %s papers using store=%s model=%s for topic=%r",
+        len(papers),
+        store,
+        active_embedding_model(),
+        topic,
+    )
 
     try:
-        collection = get_or_create_collection(topic, run_id=run_id, collection_name=collection_name)
         total_chunks = 0
+        if store == "pgvector":
+            for paper in papers:
+                chunks = _chunk_paper(paper)
+                total_chunks += _index_chunks_pgvector(
+                    collection_name, chunks, run_id=str(run_id), user_id=user_id
+                )
+        else:
+            collection = get_or_create_collection(topic, run_id=run_id, collection_name=collection_name)
+            for paper in papers:
+                chunks = _chunk_paper(paper)
+                total_chunks += _index_chunks(collection, chunks)
 
-        for paper in papers:
-            chunks = _chunk_paper(paper)
-            indexed = _index_chunks(collection, chunks)
-            total_chunks += indexed
+        if total_chunks == 0:
+            msg = "RAG indexing failed: 0 chunks were embedded and stored."
+            logger.error(msg)
+            return {
+                "rag_indexed": False,
+                "rag_status": "failed",
+                "rag_skip_reason": None,
+                "rag_chunk_count": 0,
+                "rag_collection": collection_name,
+                "branch_statuses": {"rag_indexing": "failed"},
+                "errors": [msg],
+                "status": "rag_error",
+            }
 
-        logger.info(f"RAG indexing complete: {total_chunks} chunks indexed in {collection_name}")
+        logger.info("RAG indexing complete: %s chunks in %s (%s)", total_chunks, collection_name, store)
 
         return {
             "rag_indexed": True,
+            "rag_status": "indexed",
+            "rag_skip_reason": None,
             "rag_chunk_count": total_chunks,
             "rag_collection": collection_name,
+            "branch_statuses": {"rag_indexing": "completed"},
             "status": "rag_indexed",
         }
 
@@ -345,7 +438,11 @@ def index_papers_for_rag(state: ResearchState) -> dict:
         logger.error(msg)
         return {
             "rag_indexed": False,
+            "rag_status": "failed",
+            "rag_skip_reason": None,
             "rag_chunk_count": 0,
+            "rag_collection": collection_name,
+            "branch_statuses": {"rag_indexing": "failed"},
             "errors": [msg],
             "status": "rag_error",
         }

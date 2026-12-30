@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from llm.eval.citation_judge import calibrate_judge_against_human_grades
+from llm.eval.objective_eval import run_objective_eval
 from llm.eval.retrieval_eval import evaluate_retrieval_dataset
 
 DEFAULT_DATASET_PATH = Path(__file__).resolve().parent / "dataset.json"
@@ -16,7 +17,7 @@ def run_benchmark(
     dataset_path: Path = DEFAULT_DATASET_PATH,
     use_live_llm: bool = False,
 ) -> dict:
-    """Run retrieval Recall@k and citation-judge calibration on the benchmark dataset."""
+    """Run retrieval Recall@k, citation-judge calibration, and objective change eval."""
     data = json.loads(dataset_path.read_text(encoding="utf-8"))
     retrieval_report = evaluate_retrieval_dataset(
         data.get("retrieval_cases", []),
@@ -26,9 +27,11 @@ def run_benchmark(
         data.get("citation_support_examples", []),
         use_live_llm=use_live_llm,
     )
+    objective_report = run_objective_eval()
     return {
         "retrieval": retrieval_report,
         "citation_judge_calibration": calibration_report,
+        "objective_change_eval": objective_report,
     }
 
 

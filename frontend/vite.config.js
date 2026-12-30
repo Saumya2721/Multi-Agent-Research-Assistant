@@ -9,5 +9,6 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    include: ["tests/**/*.{test,spec}.{js,jsx}"],
   },
 });

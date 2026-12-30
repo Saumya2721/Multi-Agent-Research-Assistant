@@ -35,14 +35,24 @@ Example output: ["retrieval augmented generation LLM", "RAG knowledge retrieval 
 def generate_queries(state: ResearchState) -> dict:
     """LangGraph node: topic → search_queries."""
     topic = state["topic"]
+    direction = (state.get("direction") or "").strip()
+    expertise_level = (state.get("expertise_level") or "intermediate").strip().lower()
+    if expertise_level not in ("beginner", "intermediate", "advanced"):
+        expertise_level = "intermediate"
     retry_count = state.get("retry_count", 0)
     max_queries = state.get("max_queries") or settings.max_queries
     model_name = state.get("model") or settings.model
 
-    logger.info(f"Generating search queries for topic: {topic!r} (retry={retry_count})")
+    effective_topic = f"{topic} — focus: {direction}" if direction else topic
+    logger.info(
+        "Generating search queries for topic=%r level=%s (retry=%s)",
+        effective_topic,
+        expertise_level,
+        retry_count,
+    )
 
     # Prefer Jev API for query planning/rewriting; fall back to Groq if unconfigured/unavailable
-    jev_queries = get_jev_client().generate_queries(topic, max_queries, retry_count)
+    jev_queries = get_jev_client().generate_queries(effective_topic, max_queries, retry_count)
     if jev_queries:
         logger.info(f"Jev generated {len(jev_queries)} queries: {jev_queries}")
         return {
@@ -57,8 +67,15 @@ def generate_queries(state: ResearchState) -> dict:
         temperature=0.4,
     )
 
-    # On retry, ask for broader queries
-    human_content = f"Research topic: {topic}"
+    level_hint = {
+        "beginner": "Prioritize introductory surveys, tutorials, overview reviews, and foundational seminal papers.",
+        "intermediate": "Balance foundational papers with recent empirical studies and comparisons.",
+        "advanced": "Prioritize recent SOTA papers, ablations, benchmarks, scaling studies, and competing approaches.",
+    }[expertise_level]
+
+    human_content = f"Research topic: {topic}\nReader level: {expertise_level} — {level_hint}"
+    if direction:
+        human_content += f"\nPreferred focus / direction: {direction}"
     if retry_count > 0:
         human_content += (
             "\n\nPrevious queries returned too few papers. "

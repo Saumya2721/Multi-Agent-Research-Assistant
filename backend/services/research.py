@@ -26,10 +26,27 @@ def query_papers(
     question: str,
     run_id: str | None = None,
     collection_name: str | None = None,
+    model: str | None = None,
+    chat_history: list[dict] | None = None,
+    existing_summary: str = "",
+    long_term_memories: list[str] | None = None,
+    thread_id: str | None = None,
+    expertise_level: str = "intermediate",
 ):
     from llm.rag.query import query_papers as query
 
-    return query(topic, question, run_id=run_id, collection_name=collection_name)
+    return query(
+        topic,
+        question,
+        run_id=run_id,
+        collection_name=collection_name,
+        model=model,
+        chat_history=chat_history,
+        existing_summary=existing_summary,
+        long_term_memories=long_term_memories,
+        thread_id=thread_id,
+        expertise_level=expertise_level,
+    )
 
 
 __all__ = [

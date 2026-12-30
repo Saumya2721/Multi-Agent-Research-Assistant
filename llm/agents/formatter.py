@@ -74,9 +74,16 @@ def _format_paper_card(paper: dict, index: int) -> str:
     quotes = paper.get("quotes", [])
     citation = paper.get("citation_string", "")
 
-    # Source badge
+    # Source badge & coverage disclosure
     source_badge = f"[{paper.get('source', 'unknown').upper()}]"
-    availability = " *(abstract-only)*" if abstract_only else ""
+    coverage = paper.get("source_coverage") or {}
+    cov_status = coverage.get("status") or ("abstract_only" if abstract_only else "full_text")
+    coverage_labels = {
+        "abstract_only": " *(abstract-only)*",
+        "partial_full_text": " *(partial full text)*",
+        "full_text": "",
+    }
+    availability = coverage_labels.get(cov_status, " *(abstract-only)*" if abstract_only else "")
 
     lines = [
         f"{index}. **{title}** ({authors}, {year}) — [link]({url}) {source_badge}{availability}",
@@ -99,10 +106,64 @@ def _format_paper_card(paper: dict, index: int) -> str:
                 loc += f" / {position}"
             lines.append(f'     - "{q.get("quote", "")}" ({loc})')
 
+    claims = paper.get("claims") or []
+    if claims:
+        lines.append("   - **Verified Claims**:")
+        for c in claims:
+            vstat = c.get("verification_status", "needs_review")
+            rel = c.get("support_relation", "")
+            scope = c.get("scope", "")
+            suffix = f" [{vstat}" + (f" / {rel}" if rel else "") + (f", scope: {scope}" if scope else "") + "]"
+            lines.append(f"     - {c.get('claim_text', '')}{suffix}")
+            if c.get("rationale"):
+                lines.append(f"       - *Rationale:* {c['rationale']}")
+
     lines.append(f"   - **Citation**: {citation}")
     lines.append("")
 
     return "\n".join(lines)
+
+
+def _format_structured_synthesis(synthesis: str, structured: dict | None) -> list[str]:
+    """Render structured synthesis sections with clean fallback to plain synthesis."""
+    lines = ["### Synthesis", synthesis, ""]
+    if not structured:
+        return lines
+
+    if structured.get("evidence_summary") and structured.get("evidence_summary") != synthesis:
+        lines.extend(["#### Evidence Summary", structured["evidence_summary"], ""])
+    if structured.get("interpretation"):
+        lines.extend(["#### Interpretation *(model synthesis — not direct quote)*", structured["interpretation"], ""])
+    if structured.get("disagreements"):
+        lines.append("#### Disagreements & Contradictions")
+        for item in structured["disagreements"]:
+            lines.append(f"- {item}")
+        lines.append("")
+    if structured.get("limitations"):
+        lines.append("#### Limitations")
+        for item in structured["limitations"]:
+            lines.append(f"- {item}")
+        lines.append("")
+    if structured.get("research_gaps"):
+        lines.append("#### Open Questions & Scoped Research Gaps")
+        for item in structured["research_gaps"]:
+            lines.append(f"- {item}")
+        lines.append("")
+    if structured.get("learning_roadmap"):
+        lines.append("#### Where to Start")
+        for step in structured["learning_roadmap"]:
+            lines.append(f"- {step}")
+        lines.append("")
+    if structured.get("glossary"):
+        lines.append("#### Key Terms Glossary")
+        for item in structured["glossary"]:
+            if isinstance(item, dict) and item.get("term"):
+                lines.append(f"- **{item['term']}**: {item.get('definition', '')}")
+        lines.append("")
+    if structured.get("search_scope_note"):
+        lines.append(f"*Search scope:* {structured['search_scope_note']}")
+        lines.append("")
+    return lines
 
 
 # ── LangGraph Node ────────────────────────────────────────────────────────────
@@ -112,6 +173,9 @@ def format_output(state: ResearchState) -> dict:
     """LangGraph node: assembles the final structured markdown output."""
     topic = state.get("topic", "Unknown topic")
     synthesis = state.get("synthesis", "")
+    structured_synthesis = state.get("structured_synthesis")
+    branch_statuses = state.get("branch_statuses") or {}
+    claim_summary = state.get("claim_verification_summary") or {}
     papers = state.get("papers_completed", [])
     errors = state.get("errors", [])
 
@@ -121,16 +185,38 @@ def format_output(state: ResearchState) -> dict:
     for paper in papers:
         paper["citation_string"] = _generate_apa_citation(paper)
 
+    # Source coverage counts
+    cov_counts = {"full_text": 0, "partial_full_text": 0, "abstract_only": 0}
+    for p in papers:
+        st = (p.get("source_coverage") or {}).get("status") or (
+            "abstract_only" if p.get("abstract_only", True) else "full_text"
+        )
+        cov_counts[st] = cov_counts.get(st, 0) + 1
+
     # Assemble output
     output_lines = [
         f"## Topic: {topic}",
         "",
-        "### Synthesis",
-        synthesis,
-        "",
-        "### Papers",
+        f"*Source coverage:* {cov_counts['full_text']} full text, "
+        f"{cov_counts['partial_full_text']} partial full text, "
+        f"{cov_counts['abstract_only']} abstract-only",
         "",
     ]
+
+    output_lines.extend(_format_structured_synthesis(synthesis, structured_synthesis))
+
+    if claim_summary.get("total", 0) > 0:
+        output_lines.append(
+            f"*Claims verified:* {claim_summary.get('total', 0)} total — "
+            f"{claim_summary.get('supported', 0)} supported, "
+            f"{claim_summary.get('partially_supported', 0)} partially supported, "
+            f"{claim_summary.get('contradicted', 0)} contradicted, "
+            f"{claim_summary.get('insufficient_evidence', 0)} insufficient evidence, "
+            f"{claim_summary.get('needs_review', 0)} needs review"
+        )
+        output_lines.append("")
+
+    output_lines.extend(["### Papers", ""])
 
     for i, paper in enumerate(papers, 1):
         output_lines.append(_format_paper_card(paper, i))
@@ -142,6 +228,11 @@ def format_output(state: ResearchState) -> dict:
         output_lines.append(f"- {paper.get('citation_string', 'N/A')}")
     output_lines.append("")
 
+    if branch_statuses:
+        status_pairs = ", ".join(f"{k}={v}" for k, v in sorted(branch_statuses.items()))
+        output_lines.append(f"*Pipeline statuses:* {status_pairs}")
+        output_lines.append("")
+
     # Error notes (if any)
     if errors:
         output_lines.append("---")
@@ -151,10 +242,6 @@ def format_output(state: ResearchState) -> dict:
 
     formatted = "\n".join(output_lines)
     logger.info(f"Final output: {len(formatted)} chars")
-
-    # Cache the fully processed result
-    from llm.cache.cache import cache
-    cache.set("papers", papers, topic)
 
     return {
         "formatted_output": formatted,

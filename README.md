@@ -1,118 +1,89 @@
-# 🔬 Multi-Agent Research Assistant
+# Multi-Agent Research Assistant
 
-An end-to-end multi-agent research assistant powered by **LangGraph**, **Jev API** (decisions), **Groq** (generation), **Chroma Cloud RAG**, **FastAPI**, **Redis**, **Supabase** (Auth + Postgres), and a **React** frontend.
+A multi-user academic research platform built around a **multi-stage agentic LangGraph pipeline** (parallel summarization/verification and RAG indexing branches inside a single compiled graph), powered by **Jev API** (decisions), **Groq** (generation), **Supabase** (Auth, Postgres, `pgvector`), **Cloudflare Workers AI** embeddings (HuggingFace fallback), **Upstash/Redis**, **FastAPI**, and **React (JS/JSX)**.
 
-The assistant takes any research topic, plans academic queries, fetches papers from **arXiv**, **Semantic Scholar**, and **CrossRef**, downloads and parses open-access PDFs, synthesizes cross-paper insights, verifies verbatim quotes, indexes chunks into run-scoped Chroma Cloud collections, and supports grounded follow-up Q&A.
+## Documentation Map
 
----
+| Area | Agent Rules | Architecture Guide | API / Contract |
+| --- | --- | --- | --- |
+| **Root** | [AGENTS.md](AGENTS.md) | `README.md` (this file) | — |
+| **Backend** | [backend/AGENTS.md](backend/AGENTS.md) | [backend/README.md](backend/README.md) | [backend/api/API.md](backend/api/API.md) |
+| **LLM Engine** | [llm/AGENTS.md](llm/AGENTS.md) | [llm/README.md](llm/README.md) | [llm/tools/API.md](llm/tools/API.md) |
+| **Frontend** | [frontend/AGENTS.md](frontend/AGENTS.md) | [frontend/README.md](frontend/README.md) | — |
+| **Database** | [supabase/AGENTS.md](supabase/AGENTS.md) | [supabase/README.md](supabase/README.md) | [supabase/API.md](supabase/API.md) |
 
-## 🏗️ Architecture
+## What It Does
+
+- **Card-Based Research Dashboard**: Search, filter, pin, archive, tag, live status polling, and click-anywhere cards.
+- **Adaptive Expertise & Topic Refinement**: `Beginner` / `Intermediate` / `Advanced` modes, Jev broad-topic detection with auto-generated LLM subtopics, one-click **Simplify** view (plain summary + analogies + glossary + reading order), and **Custom Re-run**.
+- **Truthful Pipeline & Claim Verification**: Explicit branch statuses, `source_coverage` disclosures (`abstract_only` / `partial_full_text` / `full_text`), full substring quote verification, and Jev-verified atomic claims retaining contradictions.
+- **Multi-Chat Threads & Memory**: Multiple named chats per run, soft-delete + undo toast, undo last turn, inline edit & regenerate, rolling summaries + token budgeting, and long-term memories with automatic background extraction (GDPR JSON export + admin privacy exclusion).
+- **Persistent Research Objectives (No Celery)**: Canonical cross-run papers, versioned reusable findings (`pgvector` semantic search), Postgres-lease-locked scheduler, change detection (no-change runs never notify), and **In-App Updates Feed + optional Gmail API alerts**.
+- **User PDF Upload**: Stream-validated `.pdf` upload (`413` early rejection, raw bytes never stored on disk, extracted payload isolated in `run_upload_payloads`, processed asynchronously via the worker).
+- **Editorial Research Workbench UI**: Warm archival paper palette, serif/sans/mono typography, persistent left navigation rail (responsive collapse), `⌘K` command palette, live 5-stage progress stepper, interactive coverage/claim filter bars, context-budget meter, two-column auth layout, accessible focus states, and reduced-motion support.
+- **Auth & RBAC**: HttpOnly cookie JWT sessions, email verification, password reset, Google OAuth (PKCE), rate limiting, and admin user/settings management.
+- **MCP Client Only**: Safely consumes external MCP servers through an allowlist-only policy layer (read-only GitHub MCP integrated; Manim MCP on hold). Never acts as an MCP server.
+
+## System Architecture
 
 ```mermaid
 flowchart LR
-    UI["React SPA (frontend/)"] -->|HTTPS + Bearer JWT| API["FastAPI (backend/api/)"]
-    API -->|Auth + Persistence| Supa[(Supabase Auth & Postgres)]
-    API -->|Enqueue run_id| Redis[(Redis Queue)]
-    Redis -->|Dequeue| Worker["Worker (backend/jobs/worker.py)"]
+    UI["React SPA (frontend/)"] -->|HttpOnly Cookies + HTTPS| API["FastAPI (backend/api/)"]
+    API --> Supa["Supabase (Auth, Postgres, pgvector)"]
+    API --> Redis["Redis Queue (Upstash TLS)"]
+    Redis --> Worker["Worker + Scheduler (backend/jobs/)"]
     Worker --> Graph["LangGraph (llm/pipeline/graph.py)"]
-    Graph -->|Decisions| Jev[Jev API]
-    Graph -->|Generation| Groq[Groq LLM]
-    Graph -->|Embeddings & Vectors| Chroma[(Chroma Cloud)]
+    Worker --> Notify["In-App + Gmail API"]
+    Graph --> Jev["Jev API (Decisions)"]
+    Graph --> Groq["Groq LLM (Generation)"]
+    Graph --> Emb["Cloudflare Workers AI / HF"]
+    Graph -. "Optional MCP Client" .-> MCP["External MCP Servers (GitHub)"]
 ```
 
----
+## Quick Start
 
-## 🚀 Quick Start
+### 1. Environment Files (Split & Gitignored)
+Copy each template and fill in values (never put backend secrets in `frontend/.env`):
+- `backend/.env.example` → `backend/.env` (Supabase, Redis `rediss://`, CORS, Google OAuth, Gmail API, `INTERNAL_SERVICE_KEY`)
+- `llm/.env.example` → `llm/.env` (Groq, Jev/OpenRouter, Cloudflare Workers AI / HF, optional MCP flags)
+- `frontend/.env` (`VITE_API_BASE_URL=http://localhost:8000`)
 
-### 1. Configure Environment Variables
-
-Copy `.env.example` to `.env` (and `frontend/.env.example` to `frontend/.env`):
-
+### 2. Apply Migrations
 ```bash
-# Root .env
-GROQ_API_KEY=...
-TYPESAFE_API_KEY=...          # Jev API key for decisions (falls back deterministically if unset)
-HF_API_KEY=...
-CHROMA_API_KEY=...
-SUPABASE_URL=https://<ref>.supabase.co
-SUPABASE_ANON_KEY=...
-SUPABASE_SERVICE_ROLE_KEY=...
-SUPABASE_JWT_SECRET=...
-REDIS_URL=redis://localhost:6379/0
+supabase link --project-ref <your-project-ref>
+supabase db push --remote --yes
 ```
 
-Apply the Postgres migration in [supabase/migrations/20261216000001_initial_schema.sql](file:///c:/Users/LENOVO/Documents/Multi-Agent%20Research%20Assistant/supabase/migrations/20261216000001_initial_schema.sql) to your Supabase project (see [supabase/README.md](file:///c:/Users/LENOVO/Documents/Multi-Agent%20Research%20Assistant/supabase/README.md)).
-
-### 2. Run with Docker Compose
-
+### 3. Run Locally
 ```bash
-docker compose up --build
-```
+# Terminal 1 — Background worker & objective scheduler
+.venv/bin/python -m backend.jobs.worker
 
-- Frontend: `http://localhost:5173`
-- Backend API: `http://localhost:8000` (see [backend/api/API.md](file:///c:/Users/LENOVO/Documents/Multi-Agent%20Research%20Assistant/backend/api/API.md))
+# Terminal 2 — FastAPI API server
+.venv/bin/uvicorn backend.api.app:app --reload --port 8000
 
-### 3. Local Development (Without Docker)
-
-```bash
-# Python dependencies
-pip install -r requirements.txt
-
-# 1) Start FastAPI
-uvicorn backend.api.app:app --reload --port 8000
-
-# 2) Start Redis worker
-python -m backend.jobs.worker
-
-# 3) Start React frontend
+# Terminal 3 — React frontend
 cd frontend && npm install && npm run dev
 ```
 
-### 4. CLI & Evaluation
+Or run via Docker Compose: `docker compose up --build`.
 
+### 4. Tests & Benchmarks
 ```bash
-# Headless CLI research run
-python main.py --topic "Retrieval Augmented Generation"
-
-# Retrieval Recall@k & citation-judge calibration benchmark
-python -m llm.eval.benchmark
-```
-
-### 5. Run Tests
-
-```bash
-# Python unit tests (backend, llm, supabase)
-python -m unittest discover -s tests -v
-
-# Frontend tests & production build
+.venv/bin/python -m unittest discover -s backend/tests -v
+.venv/bin/python -m unittest discover -s llm/tests -v
+.venv/bin/python -m llm.eval.benchmark
 cd frontend && npm test && npm run build
 ```
 
----
+## Repository Structure
 
-## 📂 Project Structure
-
-```
-├── main.py                     # CLI launcher & dev helper
-├── docker-compose.yml          # Redis, FastAPI, worker, and React Nginx stack
-├── requirements.txt            # Python dependencies
-├── AGENTS.md                   # Repo-wide agent & contributor conventions
-├── README.md
-│
-├── frontend/                   # React (JS/JSX + Vite) SPA & Nginx Dockerfile
-├── backend/                    # FastAPI service, auth, Redis jobs, persistence
-│   ├── api/                    # HTTP routes, schemas, API.md
-│   ├── core/                   # Backend config & Supabase JWT verification
-│   ├── jobs/                   # Redis queue & worker loop
-│   └── services/               # Supabase/InMemory store & pipeline entry points
-├── llm/                        # LangGraph engine & evaluation
-│   ├── core/                   # Settings & ResearchState schema
-│   ├── pipeline/               # Compiled LangGraph StateGraph
-│   ├── agents/                 # Orchestrator, retrieval, fulltext, summarizer, quotes, formatter
-│   ├── providers/              # Jev API decision boundary with deterministic fallbacks
-│   ├── rag/                    # Run-scoped Chroma Cloud indexer & follow-up query
-│   ├── cache/                  # Local SQLite cache for CLI/dev
-│   └── eval/                   # Recall@k & citation-support judge calibration
-├── supabase/                   # Postgres schema migrations & setup guide
-└── tests/                      # Unit tests per module & live smoke test
+```text
+├── AGENTS.md                 # Master rules & invariants
+├── README.md                 # Project overview & quick start
+├── docker-compose.yml        # Container stack
+├── backend/                  # FastAPI API, auth/RBAC, Redis jobs, services, tests
+├── llm/                      # LangGraph engine, agents, providers, memory, RAG, tools, eval, tests
+├── frontend/                 # Pure JS/JSX React + Vite SPA & tests
+└── supabase/                 # Additive SQL migrations, RLS policies & RPCs
 ```

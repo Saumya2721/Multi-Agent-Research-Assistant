@@ -4,6 +4,7 @@ Pulls 2-4 verbatim quotes per paper that best support the summary's key claims.
 Validates each quote is actually a substring of the source text.
 """
 
+import hashlib
 import json
 import logging
 import re
@@ -16,6 +17,17 @@ from llm.core.config import settings
 from llm.core.state import ResearchState
 
 logger = logging.getLogger(__name__)
+
+_LIGATURE_MAP = str.maketrans({
+    "\ufb01": "fi",
+    "\ufb02": "fl",
+    "\u2018": "'",
+    "\u2019": "'",
+    "\u201c": '"',
+    "\u201d": '"',
+    "\u2013": "-",
+    "\u2014": "-",
+})
 
 SYSTEM_PROMPT = """You are a precise quote extraction specialist for academic papers.
 Given a paper's text and its summary, extract 2-4 of the most important verbatim quotes
@@ -40,45 +52,75 @@ If no good quotes can be found, return:
 """
 
 
-def _get_llm() -> ChatGroq:
+def _get_llm(model: str | None = None) -> ChatGroq:
     return ChatGroq(
-        model=settings.model,
+        model=model or settings.model,
         api_key=settings.groq_api_key,
         temperature=0.1,  # Low temp for precision
     )
 
 
-def _verify_quote(quote: str, source_text: str) -> bool:
-    """Check that a quote is actually a substring of the source text."""
+def _normalize_with_offsets(text: str) -> tuple[str, list[int]]:
+    """Collapse whitespace and normalize ligatures/smart quotes while keeping original char offsets."""
+    chars: list[str] = []
+    offsets: list[int] = []
+    in_space = False
+    for idx, raw_ch in enumerate(text.translate(_LIGATURE_MAP)):
+        if raw_ch.isspace():
+            if chars and not in_space:
+                chars.append(" ")
+                offsets.append(idx)
+                in_space = True
+        else:
+            chars.append(raw_ch)
+            offsets.append(idx)
+            in_space = False
+    if chars and chars[-1] == " ":
+        chars.pop()
+        offsets.pop()
+    return "".join(chars), offsets
+
+
+def _locate_quote_in_source(quote: str, source_text: str) -> dict | None:
+    """Locate the full normalized quote inside source_text and return stable locator metadata."""
     if not quote or not source_text:
-        return False
+        return None
 
-    # Normalize whitespace for comparison
-    norm_quote = " ".join(quote.split())
-    norm_source = " ".join(source_text.split())
+    norm_quote, _ = _normalize_with_offsets(quote)
+    if not norm_quote:
+        return None
 
-    # Try exact match first
-    if norm_quote in norm_source:
-        return True
+    norm_source, offsets = _normalize_with_offsets(source_text)
+    pos = norm_source.find(norm_quote)
+    if pos == -1:
+        return None
 
-    # Try with some tolerance (first 60 chars)
-    if len(norm_quote) > 60:
-        prefix = norm_quote[:60]
-        if prefix in norm_source:
-            return True
+    char_start = offsets[pos]
+    end_idx = pos + len(norm_quote) - 1
+    char_end = offsets[end_idx] + 1 if end_idx < len(offsets) else len(source_text)
+    text_hash = hashlib.sha256(norm_quote.encode("utf-8")).hexdigest()[:16]
+    return {
+        "char_start": char_start,
+        "char_end": char_end,
+        "text_hash": text_hash,
+        "match_type": "exact",
+    }
 
-    return False
+
+def _verify_quote(quote: str, source_text: str) -> bool:
+    """Check that the FULL normalized quote is a verbatim substring of source_text."""
+    return _locate_quote_in_source(quote, source_text) is not None
 
 
-def _extract_quotes_for_paper(paper: dict) -> list[dict]:
-    """Extract verbatim quotes for a single paper."""
+def _extract_quotes_for_paper(paper: dict, model: str | None = None) -> tuple[list[dict], bool]:
+    """Extract verbatim quotes for a single paper. Returns (quotes, succeeded)."""
     title = paper.get("title", "Unknown")
     full_text = paper.get("full_text", paper.get("abstract", ""))
     abstract_only = paper.get("abstract_only", True)
     summary = paper.get("summary", {})
 
     if not full_text:
-        return [{"note": "No text available for quote extraction."}]
+        return [{"note": "No text available for quote extraction."}], False
 
     # Truncate for LLM context to avoid payload & TPM limits
     text_for_llm = full_text[:3500]
@@ -99,7 +141,7 @@ Full text to extract quotes from:
 ---
 """
 
-    llm = _get_llm()
+    llm = _get_llm(model)
 
     try:
         max_retries = 2
@@ -144,32 +186,63 @@ Full text to extract quotes from:
         if not isinstance(quotes, list):
             quotes = [quotes]
 
-        # Validate each quote
+        # Validate each quote strictly against full normalized source text and attach locators
+        paper_id = str(paper.get("paper_id") or title)
+        coverage = paper.get("source_coverage") or {}
+        cov_status = coverage.get("status") or ("abstract_only" if abstract_only else "full_text")
+
         verified_quotes: list[dict] = []
+        evidence_spans: list[dict] = []
+        dropped_count = 0
         for q in quotes:
+            if not isinstance(q, dict):
+                continue
             if "note" in q:
                 verified_quotes.append(q)
                 continue
 
             quote_text = q.get("quote", "")
-            if _verify_quote(quote_text, full_text):
-                verified_quotes.append(q)
+            locator = _locate_quote_in_source(quote_text, full_text)
+            if locator is not None:
+                text_hash = locator["text_hash"]
+                span_id = f"ev_{hashlib.sha256(f'{paper_id}:{text_hash}'.encode()).hexdigest()[:10]}"
+                enriched = dict(q)
+                enriched.update(locator)
+                enriched["span_id"] = span_id
+                verified_quotes.append(enriched)
+                evidence_spans.append({
+                    "span_id": span_id,
+                    "paper_id": paper_id,
+                    "section": q.get("section", "Unknown"),
+                    "page_or_position": q.get("page_or_position", ""),
+                    "text": quote_text,
+                    "char_start": locator["char_start"],
+                    "char_end": locator["char_end"],
+                    "text_hash": locator["text_hash"],
+                    "match_type": locator["match_type"],
+                    "source_coverage_status": cov_status,
+                })
                 logger.info(f"Verified quote from '{title[:40]}': {quote_text[:50]}...")
             else:
+                dropped_count += 1
                 logger.warning(
                     f"Quote verification FAILED for '{title[:40]}': {quote_text[:50]}... — dropped"
                 )
+
+        if dropped_count:
+            logger.info(f"Dropped {dropped_count} unverified quote(s) for '{title[:40]}'")
 
         if not verified_quotes:
             verified_quotes = [
                 {"note": "No verifiable verbatim quotes found. Quotes could not be confirmed against source text."}
             ]
 
-        return verified_quotes
+        paper["evidence_spans"] = evidence_spans
+        return verified_quotes, True
 
     except Exception as e:
         logger.error(f"Quote extraction failed for '{title}': {e}")
-        return [{"note": f"Quote extraction error: {e}"}]
+        return [{"note": f"Quote extraction error: {e}"}], False
 
 
 # ── LangGraph Node ────────────────────────────────────────────────────────────
@@ -178,16 +251,37 @@ Full text to extract quotes from:
 def extract_quotes(state: ResearchState) -> dict:
     """LangGraph node: papers_completed → papers with quotes attached."""
     papers = state.get("papers_completed", [])
-    logger.info(f"Extracting quotes for {len(papers)} papers")
+    model_name = state.get("model") or settings.model
+    logger.info(f"Extracting quotes for {len(papers)} papers (model={model_name})")
 
     errors: list[str] = []
+    if not papers:
+        return {
+            "papers_completed": [],
+            "branch_statuses": {"quote_extractor": "not_applicable"},
+            "errors": errors,
+            "status": "quotes_extracted",
+        }
 
+    ok_count = 0
     for paper in papers:
-        quotes = _extract_quotes_for_paper(paper)
+        quotes, ok = _extract_quotes_for_paper(paper, model=model_name)
         paper["quotes"] = quotes
+        if ok:
+            ok_count += 1
+        else:
+            errors.append(f"Quote extraction failed for '{paper.get('title', 'Unknown')}'.")
+
+    if ok_count == len(papers):
+        branch_status = "completed"
+    elif ok_count == 0:
+        branch_status = "failed"
+    else:
+        branch_status = "partial"
 
     return {
         "papers_completed": papers,
+        "branch_statuses": {"quote_extractor": branch_status},
         "errors": errors,
         "status": "quotes_extracted",
     }

@@ -47,5 +47,35 @@
       "excerpt": "We propose the Transformer, a model architecture eschewing recurrence and instead relying entirely on an attention mechanism.",
       "human_grade": 0
     }
+  ],
+  "claim_verification_cases": [
+    {
+      "name": "supported_full_text_claim",
+      "claim_text": "RAG combines parametric memory with a dense vector index of Wikipedia.",
+      "excerpt": "RAG models use parametric memory and a dense vector index of Wikipedia for retrieval.",
+      "source_coverage_status": "full_text",
+      "expected_status": "supported"
+    },
+    {
+      "name": "contradicted_negation_claim",
+      "claim_text": "RAG does not use any dense vector retrieval index.",
+      "excerpt": "RAG models use parametric memory and a dense vector index of Wikipedia for retrieval.",
+      "source_coverage_status": "full_text",
+      "expected_status": "contradicted"
+    },
+    {
+      "name": "abstract_only_overclaim_downgraded",
+      "claim_text": "Appendix Table 3 shows ablation results improving Wikipedia retrieval.",
+      "excerpt": "Table 3 ablation results show strong improvement on Wikipedia retrieval.",
+      "source_coverage_status": "abstract_only",
+      "expected_status": "needs_review"
+    },
+    {
+      "name": "insufficient_evidence_unrelated_claim",
+      "claim_text": "Quantum annealing minimizes energy barriers during protein folding simulations.",
+      "excerpt": "We evaluate BERT fine-tuning on GLUE classification tasks.",
+      "source_coverage_status": "full_text",
+      "expected_status": "insufficient_evidence"
+    }
   ]
 }

@@ -8,6 +8,7 @@ import logging
 import math
 import re
 import time
+from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -17,6 +18,7 @@ import requests
 from llm.cache.cache import cache
 from llm.core.config import settings
 from llm.providers.jev import get_jev_client
+from llm.providers.scholarly import build_default_providers, enrich_papers_with_code_links
 from llm.core.state import ResearchState
 
 logger = logging.getLogger(__name__)
@@ -24,12 +26,16 @@ logger = logging.getLogger(__name__)
 # ── Fetchers ──────────────────────────────────────────────────────────────────
 
 
-def _fetch_arxiv(query: str, max_results: int) -> list[dict]:
-    """Fetch papers from arXiv using the arxiv Python library."""
-    cached = cache.get("api_responses", "arxiv", query)
+# Cache key schema version for scholarly API responses
+_RETRIEVAL_CACHE_VERSION = "v2"
+
+
+def _fetch_arxiv(query: str, max_results: int) -> tuple[list[dict], str | None]:
+    """Fetch papers from arXiv using the arxiv Python library. Returns (papers, error)."""
+    cached = cache.get("api_responses", "arxiv", _RETRIEVAL_CACHE_VERSION, query)
     if cached is not None:
         logger.info(f"arXiv cache hit for query: {query!r}")
-        return cached
+        return cached, None
 
     papers = []
     try:
@@ -58,31 +64,33 @@ def _fetch_arxiv(query: str, max_results: int) -> list[dict]:
                 "source": "arxiv",
                 "citation_count": 0,  # arXiv doesn't provide this
             })
-        cache.set("api_responses", papers, "arxiv", query)
+        cache.set("api_responses", papers, "arxiv", _RETRIEVAL_CACHE_VERSION, query)
         logger.info(f"arXiv returned {len(papers)} papers for: {query!r}")
+        return papers, None
     except Exception as e:
         logger.error(f"arXiv fetch failed for {query!r}: {e}")
+        return [], str(e)
 
-    return papers
 
-
-def _fetch_semantic_scholar(query: str, max_results: int) -> list[dict]:
-    """Fetch papers from Semantic Scholar Graph API (no auth needed)."""
-    cached = cache.get("api_responses", "s2", query)
+def _fetch_semantic_scholar(query: str, max_results: int) -> tuple[list[dict], str | None]:
+    """Fetch papers from Semantic Scholar Graph API (no auth needed). Returns (papers, error)."""
+    cached = cache.get("api_responses", "s2", _RETRIEVAL_CACHE_VERSION, query)
     if cached is not None:
         logger.info(f"S2 cache hit for query: {query!r}")
-        return cached
+        return cached, None
 
     papers = []
     url = "https://api.semanticscholar.org/graph/v1/paper/search"
     fields = "title,year,authors,abstract,externalIds,openAccessPdf,venue,citationCount"
     params = {"query": query, "limit": min(max_results, 20), "fields": fields}
+    last_error: str | None = None
 
     for attempt in range(3):
         try:
             resp = requests.get(url, params=params, timeout=settings.request_timeout)
             if resp.status_code == 429:
                 wait = 2 ** attempt
+                last_error = f"HTTP 429 rate limited"
                 logger.warning(f"S2 rate-limited, waiting {wait}s...")
                 time.sleep(wait)
                 continue
@@ -106,23 +114,24 @@ def _fetch_semantic_scholar(query: str, max_results: int) -> list[dict]:
                     "source": "semantic_scholar",
                     "citation_count": item.get("citationCount", 0) or 0,
                 })
-            cache.set("api_responses", papers, "s2", query)
+            cache.set("api_responses", papers, "s2", _RETRIEVAL_CACHE_VERSION, query)
             logger.info(f"S2 returned {len(papers)} papers for: {query!r}")
-            break
+            return papers, None
         except Exception as e:
+            last_error = str(e)
             logger.error(f"S2 fetch attempt {attempt + 1} failed for {query!r}: {e}")
             if attempt < 2:
                 time.sleep(2 ** attempt)
 
-    return papers
+    return papers, last_error
 
 
-def _fetch_crossref(query: str, max_results: int) -> list[dict]:
-    """Fetch papers from CrossRef (fallback for metadata/DOIs)."""
-    cached = cache.get("api_responses", "crossref", query)
+def _fetch_crossref(query: str, max_results: int) -> tuple[list[dict], str | None]:
+    """Fetch papers from CrossRef (fallback for metadata/DOIs). Returns (papers, error)."""
+    cached = cache.get("api_responses", "crossref", _RETRIEVAL_CACHE_VERSION, query)
     if cached is not None:
         logger.info(f"CrossRef cache hit for query: {query!r}")
-        return cached
+        return cached, None
 
     papers = []
     url = "https://api.crossref.org/works"
@@ -131,12 +140,14 @@ def _fetch_crossref(query: str, max_results: int) -> list[dict]:
         "rows": min(max_results, 20),
         "mailto": "research-assistant@example.com",
     }
+    last_error: str | None = None
 
     for attempt in range(3):
         try:
             resp = requests.get(url, params=params, timeout=settings.request_timeout)
             if resp.status_code in (429, 503):
                 wait = 2 ** attempt
+                last_error = f"HTTP {resp.status_code} rate limited"
                 logger.warning(f"CrossRef rate-limited, waiting {wait}s...")
                 time.sleep(wait)
                 continue
@@ -169,15 +180,16 @@ def _fetch_crossref(query: str, max_results: int) -> list[dict]:
                     "source": "crossref",
                     "citation_count": item.get("is-referenced-by-count", 0) or 0,
                 })
-            cache.set("api_responses", papers, "crossref", query)
+            cache.set("api_responses", papers, "crossref", _RETRIEVAL_CACHE_VERSION, query)
             logger.info(f"CrossRef returned {len(papers)} papers for: {query!r}")
-            break
+            return papers, None
         except Exception as e:
+            last_error = str(e)
             logger.error(f"CrossRef fetch attempt {attempt + 1} failed for {query!r}: {e}")
             if attempt < 2:
                 time.sleep(2 ** attempt)
 
-    return papers
+    return papers, last_error
 
 
 # ── Deduplication & Ranking ───────────────────────────────────────────────────
@@ -218,10 +230,25 @@ def _deduplicate(papers: list[dict]) -> list[dict]:
     return unique
 
 
-def _rank_papers(papers: list[dict], query: str, max_papers: int) -> list[dict]:
-    """Score and sort papers by relevance, recency, and citations."""
-    current_year = 2026
+def _rank_papers(
+    papers: list[dict],
+    query: str,
+    max_papers: int,
+    expertise_level: str = "intermediate",
+) -> list[dict]:
+    """Score and sort papers by relevance, recency, and citations tuned to expertise level."""
+    current_year = datetime.now(timezone.utc).year
     query_norm = _normalize_title(query)
+    level = (expertise_level or "intermediate").strip().lower()
+
+    if level == "beginner":
+        w_rel, w_rec, w_cite = 0.45, 0.15, 0.40
+    elif level == "advanced":
+        w_rel, w_rec, w_cite = 0.45, 0.40, 0.15
+    else:
+        w_rel, w_rec, w_cite = 0.50, 0.30, 0.20
+
+    survey_terms = ("survey", "tutorial", "review", "introduction", "primer", "overview", "guide")
 
     scored: list[tuple[float, dict]] = []
     for p in papers:
@@ -241,7 +268,8 @@ def _rank_papers(papers: list[dict], query: str, max_papers: int) -> list[dict]:
         cites = p.get("citation_count", 0) or 0
         cite_score = math.log(cites + 1) / 10  # normalize
 
-        score = 0.5 * relevance + 0.3 * recency + 0.2 * cite_score
+        survey_bonus = 0.12 if (level == "beginner" and any(t in title_norm for t in survey_terms)) else 0.0
+        score = w_rel * relevance + w_rec * recency + w_cite * cite_score + survey_bonus
         p["relevance_score"] = round(score, 4)
         scored.append((score, p))
 
@@ -262,23 +290,34 @@ def retrieve_papers(state: ResearchState) -> dict:
 
     all_papers: list[dict] = []
     errors: list[str] = []
+    providers = build_default_providers(_fetch_arxiv, _fetch_semantic_scholar, _fetch_crossref)
+    provider_diagnostics: dict[str, dict[str, Any]] = {
+        p.name: {"status": "ok", "count": 0, "errors": [], "latency_ms": 0, "rate_limited": False}
+        for p in providers
+    }
+
+    label_map = {
+        "arxiv": "arXiv",
+        "semantic_scholar": "Semantic Scholar",
+        "crossref": "CrossRef",
+        "openalex": "OpenAlex",
+    }
 
     for query in queries:
-        # Fetch from all three sources
-        arxiv_papers = _fetch_arxiv(query, max_per_query)
-        s2_papers = _fetch_semantic_scholar(query, max_per_query)
-        crossref_papers = _fetch_crossref(query, max_per_query)
-
-        all_papers.extend(arxiv_papers)
-        all_papers.extend(s2_papers)
-        all_papers.extend(crossref_papers)
-
-        if not arxiv_papers:
-            errors.append(f"arXiv returned 0 results for: {query!r}")
-        if not s2_papers:
-            errors.append(f"Semantic Scholar returned 0 results for: {query!r}")
-        if not crossref_papers:
-            errors.append(f"CrossRef returned 0 results for: {query!r}")
+        for provider in providers:
+            res = provider.search(query, max_per_query)
+            all_papers.extend(res.papers)
+            diag = provider_diagnostics[provider.name]
+            diag["count"] += len(res.papers)
+            diag["latency_ms"] += res.latency_ms
+            if res.rate_limited:
+                diag["rate_limited"] = True
+            if res.error:
+                diag["errors"].append(res.error)
+                diag["status"] = "rate_limited" if res.rate_limited else "error"
+                errors.append(f"{label_map.get(provider.name, provider.name)} fetch failed for {query!r}: {res.error}")
+            elif not res.papers:
+                errors.append(f"{label_map.get(provider.name, provider.name)} returned 0 results for: {query!r}")
 
     # Deduplicate across all sources
     unique_papers = _deduplicate(all_papers)
@@ -286,13 +325,30 @@ def retrieve_papers(state: ResearchState) -> dict:
 
     # Rank deterministically first, then rerank top candidates via Jev API (with fallback)
     primary_query = queries[0] if queries else state.get("topic", "")
-    ranked = _rank_papers(unique_papers, primary_query, max(max_papers * 2, max_papers))
+    expertise_level = state.get("expertise_level") or "intermediate"
+    ranked = _rank_papers(
+        unique_papers,
+        primary_query,
+        max(max_papers * 2, max_papers),
+        expertise_level=expertise_level,
+    )
     ranked = get_jev_client().rerank_papers(state.get("topic", primary_query), ranked, max_papers)
+    enrich_papers_with_code_links(ranked)
     logger.info(f"Top {len(ranked)} papers selected after ranking")
+
+    failed_providers = sum(1 for d in provider_diagnostics.values() if d["status"] == "error")
+    if failed_providers == len(provider_diagnostics) and not unique_papers:
+        branch_status = "failed"
+    elif failed_providers > 0:
+        branch_status = "partial"
+    else:
+        branch_status = "completed"
 
     return {
         "raw_papers": all_papers,
         "papers": ranked,
+        "retrieval_diagnostics": provider_diagnostics,
+        "branch_statuses": {"retrieval": branch_status},
         "errors": errors,
         "status": "papers_retrieved",
     }

@@ -65,24 +65,35 @@ def judge_citation_support(
     if use_live_llm:
         client = get_jev_client()
         if client.is_configured:
-            system_prompt = (
-                "You are a strict citation-support judge. Given a claim and an academic excerpt, "
-                "return ONLY JSON: {\"supported\": 0 | 1, \"confidence\": 0.0..1.0, \"rationale\": \"...\"}."
-            )
-            user_prompt = json.dumps({"claim": claim, "excerpt": excerpt})
-            try:
-                raw = client._call_decision(system_prompt, user_prompt, max_retries=1)
-                parsed = json.loads(raw)
-                supported = 1 if int(parsed.get("supported", 0)) == 1 else 0
-                confidence = max(0.0, min(1.0, float(parsed.get("confidence", 0.5))))
-                return {
-                    "supported": supported,
-                    "confidence": round(confidence, 4),
-                    "rationale": str(parsed.get("rationale", "")),
-                    "provider": "jev",
-                }
-            except Exception as exc:
-                logger.warning("Citation judge LLM call failed, using deterministic fallback: %s", exc)
+            if client.is_decisions_api:
+                verdict = client.verify_claim_support(claim, excerpt)
+                if verdict is not None:
+                    supported = 1 if verdict["verification_status"] == "supported" else 0
+                    return {
+                        "supported": supported,
+                        "confidence": verdict["confidence"],
+                        "rationale": verdict["rationale"],
+                        "provider": "jev",
+                    }
+            else:
+                system_prompt = (
+                    "You are a strict citation-support judge. Given a claim and an academic excerpt, "
+                    "return ONLY JSON: {\"supported\": 0 | 1, \"confidence\": 0.0..1.0, \"rationale\": \"...\"}."
+                )
+                user_prompt = json.dumps({"claim": claim, "excerpt": excerpt})
+                try:
+                    raw = client._call_decision(system_prompt, user_prompt, max_retries=1)
+                    parsed = json.loads(raw)
+                    supported = 1 if int(parsed.get("supported", 0)) == 1 else 0
+                    confidence = max(0.0, min(1.0, float(parsed.get("confidence", 0.5))))
+                    return {
+                        "supported": supported,
+                        "confidence": round(confidence, 4),
+                        "rationale": str(parsed.get("rationale", "")),
+                        "provider": "jev",
+                    }
+                except Exception as exc:
+                    logger.warning("Citation judge LLM call failed, using deterministic fallback: %s", exc)
 
     return _heuristic_citation_support(claim, excerpt)
 
