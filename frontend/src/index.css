@@ -1388,3 +1388,58 @@ th {
     width: auto;
   }
 }
+
+/* ── Manim Explainer Studio (Module V3) ───────────────────────────────────── */
+
+.explainer-scene-card {
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px;
+}
+
+.code-editor {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  background: #1f2321;
+  color: #f3f1ea;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 14px;
+  resize: vertical;
+  tab-size: 4;
+}
+
+.code-snippet {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin: 8px 0 0;
+  overflow-x: auto;
+  color: var(--text);
+}
+
+.explainer-error-box {
+  background: var(--danger-soft);
+  border: 1px solid rgba(156, 43, 43, 0.3);
+  border-radius: 6px;
+  padding: 10px 12px;
+  color: var(--danger);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  display: grid;
+  gap: 4px;
+}
+
+.explainer-render-bar {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}

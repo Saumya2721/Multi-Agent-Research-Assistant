@@ -137,6 +137,7 @@ All `security definer`, `set search_path = public`, `service_role` only:
 | `papers` / `paper_sources` / `research_objectives` / `research_objective_versions` / `objective_papers` / `findings` / `finding_versions` / `finding_embeddings` | User-owned rows scoped by `auth.uid() = user_id`. | `finding_embeddings` uses 384-dim HNSW index. |
 | `research_updates` | `SELECT` and `UPDATE` (mark read) scoped to `auth.uid() = user_id`. | `unique (user_id, idempotency_key)` prevents duplicate alerts. |
 | `scheduler_leases` | RLS enabled; no access for `anon`/`authenticated`. | `service_role` only. |
+| `run_explainers` | Full CRUD scoped to `auth.uid() = user_id` (and parent run ownership on `INSERT`). | Stores storyboard, AST-validated Manim CE script, and optional `explainer-videos` Storage path (never MP4 bytes). |
 
 ---
 

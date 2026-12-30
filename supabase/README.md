@@ -42,6 +42,7 @@ erDiagram
 | 8 | `20261231000002_backfill_profiles.sql` | Backfills `public.profiles` for pre-trigger `auth.users` rows |
 | 9 | `20261231000003_atomic_jobs_and_settings.sql` | `app_settings` singleton, `create_run_with_outbox_tx`, `retry_run_tx`, `claim_attempt_tx`, `reclaim_stalled_attempts_tx` |
 | 10 | `20261231000004_atomic_quota_and_uploads.sql` | `run_upload_payloads` (`service_role` only) and advisory-locked atomic quota + upload insert inside `create_run_with_outbox_tx` |
+| 11 | `20261231000005_explainer_artifacts.sql` | `public.run_explainers` (curated chunks, storyboard, AST-validated Manim code, render metadata, owner RLS) |
 
 ## Security & Privacy Design
 - **Every user-owned table enables RLS** scoped to `auth.uid()`.
@@ -57,7 +58,7 @@ supabase link --project-ref <your-project-ref>
 supabase db push --remote --yes
 ```
 
-CI applies all 10 migrations from empty state against `pgvector/pgvector:pg16` and runs `supabase/tests/verify_migrations_and_rpcs.sql`.
+CI applies all 11 migrations from empty state against `pgvector/pgvector:pg16` and runs `supabase/tests/verify_migrations_and_rpcs.sql`.
 
 ## Dashboard Checklist
 - **Authentication → URL Configuration**: Site URL `http://localhost:5173`, Redirect URLs `http://localhost:5173/**` (add production origin on deploy).

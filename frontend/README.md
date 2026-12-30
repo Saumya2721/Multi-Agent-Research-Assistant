@@ -19,7 +19,7 @@ frontend/
 │   │   └── api.js          # Typed-free fetch wrapper with one-shot 401 cookie refresh
 │   ├── pages/
 │   │   ├── DashboardPage.jsx       # Card grid, search/filter pills, level selector, refinement card, PDF upload
-│   │   ├── RunDetailPage.jsx       # Report/Papers/Chat tabs, Simplify toggle, Custom Re-run, context back button
+│   │   ├── RunDetailPage.jsx       # Report/Papers/Chat/Explainer tabs, Simplify, Custom Re-run, Back nav
 │   │   ├── ObjectivesPage.jsx      # Scheduled objectives CRUD, live latest-run status, Check Status / Run Now
 │   │   ├── FindingsPage.jsx        # Cross-run reusable findings search, version history, revoke
 │   │   ├── UpdatesPage.jsx         # In-app Updates Feed, unread filter, mark read / mark all read
@@ -33,9 +33,10 @@ frontend/
 │       ├── AuthPage.jsx            # Two-column editorial auth shell, 4-bar password meter, Google button
 │       ├── ResearchCard.jsx        # Click-anywhere card with quick actions & hover elevation
 │       ├── PaperCard.jsx           # Coverage badge, summary, accent-coded claims, quotes, copy APA, code links
+│       ├── ExplainerPanel.jsx      # Curated chunks, editable storyboard, AST-validated Manim script & .py export
 │       ├── FollowUpChat.jsx        # Multi-thread bar, token meter, undo/edit turns, thinking bubble, chips
 │       └── StatusBadge.jsx         # Status, RAG, claim & branch badges with live pulsing dots
-└── tests/                          # Vitest + React Testing Library suite (11 test files)
+└── tests/                          # Vitest + React Testing Library suite (12 test files)
 ```
 
 ## How It Works
@@ -67,6 +68,6 @@ VITE_API_BASE_URL=http://localhost:8000
 cd frontend
 npm install
 npm run dev      # Dev server on http://localhost:5173
-npm test         # Vitest unit tests (33 tests across 11 files)
+npm test         # Vitest unit tests (34 tests across 12 files)
 npm run build    # Production bundle in dist/
 ```

@@ -12,6 +12,7 @@ from backend.api.admin_routes import create_admin_router, create_internal_router
 from backend.api.auth_routes import create_auth_router
 from backend.api.chat_routes import create_chat_router
 from backend.api.documents_routes import create_documents_router
+from backend.api.explainer_routes import create_explainer_router
 from backend.api.memory_routes import create_memory_router
 from backend.api.objectives_routes import create_objectives_router
 from backend.core.auth import AuthenticatedUser, get_current_user
@@ -109,6 +110,7 @@ def create_app(
     app.include_router(create_chat_router(get_store, memory_hook=app.state.memory_service))
     app.include_router(create_memory_router(get_memory_service))
     app.include_router(create_documents_router(get_store, get_knowledge_service, get_queue))
+    app.include_router(create_explainer_router(get_store, get_queue))
     app.include_router(create_objectives_router(get_store, get_knowledge_service, get_queue))
 
     @app.get("/healthz")
@@ -116,13 +118,15 @@ def create_app(
         return {"status": "ok"}
 
     @app.get("/config/limits")
-    def get_config_limits(request: Request) -> dict[str, int]:
+    def get_config_limits(request: Request) -> dict[str, int | bool]:
+        from llm.tools.manim_mcp import is_manim_mcp_enabled
+
         store = getattr(request.app.state, "store", None)
         if store is not None and hasattr(store, "get_app_settings"):
             cfg = store.get_app_settings()
             request.app.state.max_papers_config = dict(cfg)
-            return dict(cfg)
-        return dict(request.app.state.max_papers_config)
+            return {**cfg, "manim_render_enabled": is_manim_mcp_enabled()}
+        return {**request.app.state.max_papers_config, "manim_render_enabled": is_manim_mcp_enabled()}
 
     @app.get("/readyz")
     def readyz(

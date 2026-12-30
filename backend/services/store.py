@@ -140,6 +140,18 @@ class ResearchStore(Protocol):
         search_scope: dict[str, Any] | None = None,
     ) -> bool: ...
     def fail_attempt(self, run_id: str, attempt_id: str, error_message: str) -> None: ...
+    def list_rag_chunks(self, run_id: str, user_id: str, limit: int = 40) -> list[dict[str, Any]]: ...
+    def list_explainers(self, run_id: str, user_id: str) -> list[dict[str, Any]]: ...
+    def get_explainer(self, run_id: str, explainer_id: str, user_id: str | None = None) -> dict[str, Any] | None: ...
+    def create_explainer(self, run_id: str, user_id: str, data: dict[str, Any]) -> dict[str, Any]: ...
+    def update_explainer(
+        self,
+        run_id: str,
+        explainer_id: str,
+        user_id: str | None,
+        updates: dict[str, Any],
+    ) -> dict[str, Any] | None: ...
+    def delete_explainer(self, run_id: str, explainer_id: str, user_id: str) -> dict[str, Any] | None: ...
 
 
 class InMemoryStore:
@@ -154,6 +166,7 @@ class InMemoryStore:
         self.threads: dict[str, dict[str, Any]] = {}
         self.outbox: list[dict[str, Any]] = []
         self.upload_payloads: dict[str, dict[str, Any]] = {}
+        self.explainers: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
         self.app_settings: dict[str, int] = {
             "default_max_papers": backend_config.default_max_papers,
@@ -853,6 +866,84 @@ class InMemoryStore:
             self.attempts[attempt_id]["status"] = "failed"
             self.attempts[attempt_id]["error_message"] = error_message[:500]
             self.attempts[attempt_id]["finished_at"] = now
+
+    def list_rag_chunks(self, run_id: str, user_id: str, limit: int = 40) -> list[dict[str, Any]]:
+        return []
+
+    def list_explainers(self, run_id: str, user_id: str) -> list[dict[str, Any]]:
+        rows = [
+            dict(e)
+            for e in self.explainers.values()
+            if e["run_id"] == run_id and e["user_id"] == user_id
+        ]
+        rows.sort(key=lambda r: r["created_at"], reverse=True)
+        return rows
+
+    def get_explainer(self, run_id: str, explainer_id: str, user_id: str | None = None) -> dict[str, Any] | None:
+        row = self.explainers.get(explainer_id)
+        if not row or row["run_id"] != run_id:
+            return None
+        if user_id is not None and row["user_id"] != user_id:
+            return None
+        return dict(row)
+
+    def create_explainer(self, run_id: str, user_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        now = _iso()
+        eid = str(uuid4())
+        row = {
+            "id": eid,
+            "run_id": run_id,
+            "user_id": user_id,
+            "paper_id": data.get("paper_id"),
+            "expertise_level": data.get("expertise_level", "intermediate"),
+            "use_latex": bool(data.get("use_latex", False)),
+            "title": str(data.get("title") or "Research Explainer"),
+            "storyboard": dict(data.get("storyboard") or {}),
+            "manim_code": str(data.get("manim_code") or ""),
+            "scene_class": str(data.get("scene_class") or "PaperExplainer"),
+            "validation_status": str(data.get("validation_status") or "invalid"),
+            "validation_errors": list(data.get("validation_errors") or []),
+            "validation_warnings": list(data.get("validation_warnings") or []),
+            "pipeline_methods": dict(data.get("pipeline_methods") or {}),
+            "render_status": str(data.get("render_status") or "not_requested"),
+            "render_error": data.get("render_error"),
+            "video_storage_path": data.get("video_storage_path"),
+            "duration_seconds": int(data.get("duration_seconds") or 0),
+            "created_at": now,
+            "updated_at": now,
+        }
+        self.explainers[eid] = row
+        return dict(row)
+
+    def update_explainer(
+        self,
+        run_id: str,
+        explainer_id: str,
+        user_id: str | None,
+        updates: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        row = self.explainers.get(explainer_id)
+        if not row or row["run_id"] != run_id:
+            return None
+        if user_id is not None and row["user_id"] != user_id:
+            return None
+        allowed = {
+            "title", "storyboard", "manim_code", "scene_class", "use_latex",
+            "validation_status", "validation_errors", "validation_warnings",
+            "pipeline_methods", "render_status", "render_error",
+            "video_storage_path", "duration_seconds",
+        }
+        for k, v in updates.items():
+            if k in allowed:
+                row[k] = v
+        row["updated_at"] = _iso()
+        return dict(row)
+
+    def delete_explainer(self, run_id: str, explainer_id: str, user_id: str) -> dict[str, Any] | None:
+        row = self.explainers.get(explainer_id)
+        if not row or row["run_id"] != run_id or row["user_id"] != user_id:
+            return None
+        return self.explainers.pop(explainer_id)
 
 
 class SupabaseStore:
@@ -1622,6 +1713,95 @@ class SupabaseStore:
             .eq("id", attempt_id)
             .execute()
         )
+
+    def list_rag_chunks(self, run_id: str, user_id: str, limit: int = 40) -> list[dict[str, Any]]:
+        try:
+            resp = (
+                self.client.table("rag_chunks")
+                .select("chunk_key, paper_id, title, section, chunk_index, content")
+                .eq("run_id", run_id)
+                .eq("user_id", user_id)
+                .order("chunk_index", desc=False)
+                .limit(limit)
+                .execute()
+            )
+            return resp.data or []
+        except Exception:
+            return []
+
+    def list_explainers(self, run_id: str, user_id: str) -> list[dict[str, Any]]:
+        resp = (
+            self.client.table("run_explainers")
+            .select("*")
+            .eq("run_id", run_id)
+            .eq("user_id", user_id)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        return resp.data or []
+
+    def get_explainer(self, run_id: str, explainer_id: str, user_id: str | None = None) -> dict[str, Any] | None:
+        q = self.client.table("run_explainers").select("*").eq("id", explainer_id).eq("run_id", run_id)
+        if user_id is not None:
+            q = q.eq("user_id", user_id)
+        resp = q.limit(1).execute()
+        return resp.data[0] if resp.data else None
+
+    def create_explainer(self, run_id: str, user_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        payload = {
+            "run_id": run_id,
+            "user_id": user_id,
+            "paper_id": data.get("paper_id"),
+            "expertise_level": data.get("expertise_level", "intermediate"),
+            "use_latex": bool(data.get("use_latex", False)),
+            "title": str(data.get("title") or "Research Explainer"),
+            "storyboard": data.get("storyboard") or {},
+            "manim_code": str(data.get("manim_code") or ""),
+            "scene_class": str(data.get("scene_class") or "PaperExplainer"),
+            "validation_status": str(data.get("validation_status") or "invalid"),
+            "validation_errors": data.get("validation_errors") or [],
+            "validation_warnings": data.get("validation_warnings") or [],
+            "pipeline_methods": data.get("pipeline_methods") or {},
+            "render_status": str(data.get("render_status") or "not_requested"),
+            "duration_seconds": int(data.get("duration_seconds") or 0),
+        }
+        return self.client.table("run_explainers").insert(payload).execute().data[0]
+
+    def update_explainer(
+        self,
+        run_id: str,
+        explainer_id: str,
+        user_id: str | None,
+        updates: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        allowed = {
+            "title", "storyboard", "manim_code", "scene_class", "use_latex",
+            "validation_status", "validation_errors", "validation_warnings",
+            "pipeline_methods", "render_status", "render_error",
+            "video_storage_path", "duration_seconds",
+        }
+        payload = {k: v for k, v in updates.items() if k in allowed}
+        if not payload:
+            return self.get_explainer(run_id, explainer_id, user_id)
+        q = self.client.table("run_explainers").update(payload).eq("id", explainer_id).eq("run_id", run_id)
+        if user_id is not None:
+            q = q.eq("user_id", user_id)
+        resp = q.execute()
+        return resp.data[0] if resp.data else None
+
+    def delete_explainer(self, run_id: str, explainer_id: str, user_id: str) -> dict[str, Any] | None:
+        existing = self.get_explainer(run_id, explainer_id, user_id)
+        if not existing:
+            return None
+        (
+            self.client.table("run_explainers")
+            .delete()
+            .eq("id", explainer_id)
+            .eq("run_id", run_id)
+            .eq("user_id", user_id)
+            .execute()
+        )
+        return existing
 
 
 def create_default_store() -> ResearchStore:

@@ -464,3 +464,56 @@ export function markUpdateRead(token, updateId) {
 export function markAllUpdatesRead(token) {
   return apiFetch("/updates/read-all", token, { method: "POST" });
 }
+
+// ── Manim Code & Video Explainers (Module V3 / MC3) ───────────────────────────
+
+export function listExplainers(token, runId) {
+  return apiFetch(`/runs/${runId}/explainers`, token);
+}
+
+export function createExplainer(token, runId, payload = {}) {
+  return apiFetch(`/runs/${runId}/explainers`, token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateExplainer(token, runId, explainerId, payload) {
+  return apiFetch(`/runs/${runId}/explainers/${explainerId}`, token, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function renderExplainer(token, runId, explainerId, quality = "low") {
+  return apiFetch(`/runs/${runId}/explainers/${explainerId}/render`, token, {
+    method: "POST",
+    body: JSON.stringify({ quality }),
+  });
+}
+
+export function deleteExplainer(token, runId, explainerId) {
+  return apiFetch(`/runs/${runId}/explainers/${explainerId}`, token, {
+    method: "DELETE",
+  });
+}
+
+export async function downloadExplainerScript(token, runId, explainerId, title = "explainer") {
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const res = await fetch(`${API_BASE}/runs/${runId}/explainers/${explainerId}/script`, {
+    headers,
+    credentials: "include",
+  });
+  if (!res.ok) throw new Error("Failed to download Manim script.");
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `explainer_${String(title).toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 40) || explainerId}.py`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function getExplainerVideoUrl(runId, explainerId) {
+  return `${API_BASE}/runs/${runId}/explainers/${explainerId}/video`;
+}

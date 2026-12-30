@@ -29,11 +29,13 @@ llm/
 │   ├── indexer.py         # Section-aware chunking + run-scoped pgvector/Chroma indexing
 │   ├── query.py           # Jev intent routing + MemoryContextAssembler + grounded Q&A
 │   └── findings_index.py  # User-scoped pgvector findings search + keyword fallback
+├── explainer/             # 4-agent Manim CE pipeline: curator, storyboard, codegen, AST validator, pipeline
 ├── tools/
 │   ├── policy.py          # ToolPolicyRegistry (allowlist, read-only, rate limit, timeout, untrusted wrapper)
 │   ├── mcp_config.py      # MCPServerConfig & build_sanitized_env
 │   ├── mcp_client.py      # MCPClientManager (stdio & streamable_http)
 │   ├── github_mcp.py      # Read-only GitHub MCP helpers (fallback to REST)
+│   ├── manim_mcp.py       # Optional isolated Manim MCP render hook (streamable_http)
 │   └── API.md             # Tool policy & MCP client contract
 ├── cache/
 │   └── cache.py           # Versioned Supabase cache_entries backend (SQLite dev fallback)
@@ -86,7 +88,7 @@ flowchart LR
 | Jev Decisions | `TYPESAFE_API_KEY` (or `JEV_API_KEY`), `JEV_API_BASE_URL` (or `TYPESAFE_API_BASE`), `JEV_MODEL`, `JEV_TIMEOUT_SECONDS` |
 | Embeddings & RAG | `CLOUDFLARE_ACCOUNT_ID`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSION=384`, `HF_API_KEY`, `VECTOR_STORE=auto`, `CHROMA_*` |
 | Optional Adapters | `ENABLE_OPENALEX=false`, `ENABLE_GITHUB_LOOKUP=false` |
-| MCP Client | `ENABLE_MCP_GITHUB=false`, `MCP_GITHUB_TRANSPORT=stdio`, `MCP_GITHUB_COMMAND`, `MCP_GITHUB_ARGS`, `MCP_GITHUB_URL`, `GITHUB_TOKEN` |
+| MCP Client | `ENABLE_MCP_GITHUB=false`, `MCP_GITHUB_*`, `GITHUB_TOKEN`, `ENABLE_MCP_MANIM=false`, `MCP_MANIM_URL`, `MCP_MANIM_TIMEOUT_SECONDS=120` |
 | Limits & Cache | `MAX_PDF_BYTES`, `MAX_PDF_PAGES`, `REQUEST_TIMEOUT`, `CACHE_TTL_HOURS`, `CACHE_DB_PATH` |
 
 ## Testing & Evaluation

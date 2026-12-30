@@ -242,6 +242,85 @@ def reclaim_stalled_once(store: ResearchStore, queue: RedisRunQueue) -> list[str
     return requeued
 
 
+def process_explainer_render(
+    *,
+    run_id: str,
+    explainer_id: str,
+    user_id: str,
+    quality: str,
+    store: ResearchStore,
+) -> None:
+    """Render an AST-validated Manim script via the isolated external Manim MCP server."""
+    from llm.explainer.validator import validate_manim_code
+    from llm.tools.manim_mcp import render_via_manim_mcp
+
+    existing = store.get_explainer(run_id, explainer_id, user_id)
+    if not existing:
+        logger.info("Skipping explainer render (missing explainer_id=%s)", explainer_id)
+        return
+
+    val = validate_manim_code(existing.get("manim_code") or "", use_latex=bool(existing.get("use_latex", False)))
+    if not val["valid"]:
+        store.update_explainer(
+            run_id,
+            explainer_id,
+            user_id,
+            {"render_status": "failed", "render_error": "AST validation failed before render."},
+        )
+        return
+
+    store.update_explainer(run_id, explainer_id, user_id, {"render_status": "rendering", "render_error": None})
+    result = render_via_manim_mcp(
+        code=existing.get("manim_code") or "",
+        scene_class=existing.get("scene_class") or "PaperExplainer",
+        user_id=user_id,
+        quality=quality,
+    )
+    if result.get("status") == "ready":
+        storage_path: str | None = None
+        if result.get("video_bytes") and backend_config.supabase_configured:
+            try:
+                from supabase import create_client
+
+                client = create_client(backend_config.supabase_url, backend_config.supabase_service_role_key)
+                storage_path = f"{user_id}/{explainer_id}.mp4"
+                client.storage.from_("explainer-videos").upload(
+                    storage_path,
+                    result["video_bytes"],
+                    {"content-type": "video/mp4", "upsert": "true"},
+                )
+            except Exception as exc:
+                store.update_explainer(
+                    run_id,
+                    explainer_id,
+                    user_id,
+                    {"render_status": "failed", "render_error": f"Video storage upload failed: {exc}"[:300]},
+                )
+                return
+        store.update_explainer(
+            run_id,
+            explainer_id,
+            user_id,
+            {
+                "render_status": "ready",
+                "render_error": None,
+                "video_storage_path": storage_path,
+            },
+        )
+        logger.info("Rendered explainer video explainer_id=%s", explainer_id)
+        return
+
+    store.update_explainer(
+        run_id,
+        explainer_id,
+        user_id,
+        {
+            "render_status": result.get("status", "failed"),
+            "render_error": str(result.get("error") or "Render failed.")[:300],
+        },
+    )
+
+
 def run_worker_loop() -> None:
     store = create_default_store()
     knowledge = create_default_knowledge_service()
@@ -274,7 +353,15 @@ def run_worker_loop() -> None:
         while True:
             try:
                 job = queue.dequeue(timeout_seconds=20)
-                if job and job.get("run_id"):
+                if job and job.get("event_type") == "explainer.render" and job.get("explainer_id"):
+                    process_explainer_render(
+                        run_id=str(job["run_id"]),
+                        explainer_id=str(job["explainer_id"]),
+                        user_id=str(job.get("user_id") or ""),
+                        quality=str(job.get("quality") or "low"),
+                        store=store,
+                    )
+                elif job and job.get("run_id"):
                     process_run(job["run_id"], store, worker_id, knowledge=knowledge)
             except KeyboardInterrupt:
                 raise

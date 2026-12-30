@@ -51,8 +51,10 @@ flowchart LR
   Returns a minimal subprocess environment containing only `_BASE_SAFE_ENV_KEYS`, `config.env_allowlist` keys present in `source_env`, and non-empty `config.env_values`. Prevents leaking backend secrets (Supabase keys, Groq key, Gmail tokens, etc.) to child MCP processes.
 - **`build_github_mcp_config() -> MCPServerConfig`**  
   Reads `ENABLE_MCP_GITHUB`, `MCP_GITHUB_URL`, `MCP_GITHUB_TRANSPORT`, `MCP_GITHUB_COMMAND` (default `npx`), `MCP_GITHUB_ARGS` (default `-y @modelcontextprotocol/server-github`), `GITHUB_TOKEN`, `MCP_GITHUB_TIMEOUT_SECONDS` (`15`), and `MCP_GITHUB_RATE_LIMIT` (`30`). Auto-selects `streamable_http` when `MCP_GITHUB_URL` is set, otherwise `stdio`.
+- **`build_manim_mcp_config() -> MCPServerConfig`**  
+  Reads `ENABLE_MCP_MANIM` (`false`), `MCP_MANIM_URL`, `MCP_MANIM_TIMEOUT_SECONDS` (`120`), and `MCP_MANIM_RATE_LIMIT` (`6`). Uses `streamable_http` only; allowlists `render_manim_scene` with `read_only_tools=set()` (requires explicit `allow_mutating=True` at worker call site).
 - **`load_default_mcp_servers() -> list[MCPServerConfig]`**  
-  Returns `[build_github_mcp_config()]` (Manim MC3 remains on hold).
+  Returns `[build_github_mcp_config(), build_manim_mcp_config()]`.
 
 ---
 
@@ -135,6 +137,16 @@ Both helpers silently return `None` when `ENABLE_MCP_GITHUB` is disabled, the re
   `{"stars", "language", "archived", "license", "description" (<= 200 chars), "pushed_at", "repo_exists": True, "via": "github_mcp"}`.
 - **`fetch_readme_via_github_mcp(repo: str, user_id: str, manager: MCPClientManager | None = None, max_chars: int = 6000) -> str | None`**  
   Calls `github.get_file_contents` for `path="README.md"`, keeping the `<<<UNTRUSTED_DATA>>>` boundary wrapper and truncating to `max_chars`.
+
+---
+
+## `manim_mcp.py` — Optional Isolated Manim Render Hook (MC3)
+
+Never runs Manim code inside FastAPI or the worker. Calls `manim.render_manim_scene` with `allow_mutating=True` strictly against an external isolated `streamable_http` container.
+
+- **`is_manim_mcp_enabled(manager: MCPClientManager | None = None) -> bool`**
+- **`render_via_manim_mcp(*, code: str, scene_class: str, user_id: str, quality: str = "low", manager: MCPClientManager | None = None) -> dict[str, Any]`**  
+  Returns `{"status": "ready", "video_bytes": bytes | None, "video_url": str | None}` or `{"status": "unavailable" | "failed", "error": str}`.
 
 ---
 

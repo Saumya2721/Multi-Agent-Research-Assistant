@@ -112,7 +112,7 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | `GET /healthz` | Public | Liveness probe returning `{"status": "ok"}`. | `200` |
 | `GET /readyz` | Public | Readiness probe checking `store.ping()` and `queue.ping()`. | `200` / `503` |
-| `GET /config/limits` | Public | Returns `{"default_max_papers", "max_papers_limit"}` (default `4`). | `200` |
+| `GET /config/limits` | Public | Returns `{"default_max_papers", "max_papers_limit", "manim_render_enabled"}`. | `200` |
 
 ---
 
@@ -232,6 +232,20 @@ Owner-only; **admin accounts receive `403`**.
 | `GET /updates` | `?objective_id=&unread_only=false` | In-app updates feed. | `200` |
 | `POST /updates/{update_id}/read` | — | Marks one update as read. | `200` |
 | `POST /updates/read-all` | — | Marks all caller's updates as read. | `200` |
+
+---
+
+## Manim Code & Video Explainers (`MC3`)
+
+| Method & Path | Auth | Request / Query | Response / Side Effects | Status |
+| --- | --- | --- | --- | --- |
+| `GET /runs/{run_id}/explainers` | User (owner) | — | Lists saved explainers for the run. | `200` |
+| `POST /runs/{run_id}/explainers` | User (owner) | `{paper_id?, expertise_level?, use_latex?: false, max_chunks?: 6}` | Runs **Chunk Curator → Storyboard Director → Code Architect → AST Validator** (`409` if run incomplete). | `201` / `409` |
+| `PATCH /runs/{run_id}/explainers/{explainer_id}` | User (owner) | `{title?, storyboard?, manim_code?, use_latex?, regenerate_code?}` | Saves edits (always re-runs deterministic AST safety validator) or regenerates script from storyboard. | `200` |
+| `GET /runs/{run_id}/explainers/{explainer_id}/script` | User (owner) | — | Downloads `.py` file (`text/x-python` attachment). | `200` |
+| `POST /runs/{run_id}/explainers/{explainer_id}/render` | User (owner) | `{quality?: "low"\|"medium"\|"high"}` | Enqueues `explainer.render` on Redis when `ENABLE_MCP_MANIM=true` (`400` if AST invalid, `503` if Manim MCP disabled). | `202` / `400` / `503` |
+| `GET /runs/{run_id}/explainers/{explainer_id}/video` | User (owner) | — | Redirects (`307`) to short-lived signed URL in private `explainer-videos` bucket. | `307` / `404` |
+| `DELETE /runs/{run_id}/explainers/{explainer_id}` | User (owner) | — | Deletes explainer row and any stored MP4 object. | `204` |
 
 ---
 

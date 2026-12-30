@@ -108,6 +108,26 @@ def build_github_mcp_config() -> MCPServerConfig:
     )
 
 
+MANIM_MCP_ALLOWED_TOOLS = frozenset({"render_manim_scene"})
+
+
+def build_manim_mcp_config() -> MCPServerConfig:
+    """Build config for an isolated external Manim MCP Server (streamable_http only)."""
+    url = os.getenv("MCP_MANIM_URL", "").strip()
+    return MCPServerConfig(
+        name="manim",
+        enabled=_env_bool("ENABLE_MCP_MANIM", False) and bool(url),
+        transport="streamable_http",
+        url=url,
+        tool_allowlist=set(MANIM_MCP_ALLOWED_TOOLS),
+        # Rendering creates a video artifact — requires explicit allow_mutating=True at call site
+        read_only_tools=set(),
+        timeout_seconds=float(os.getenv("MCP_MANIM_TIMEOUT_SECONDS", "120")),
+        rate_limit_per_minute=int(os.getenv("MCP_MANIM_RATE_LIMIT", "6")),
+        untrusted_output=True,
+    )
+
+
 def load_default_mcp_servers() -> list[MCPServerConfig]:
-    """Return configured external MCP servers (Manim MC3 intentionally on hold)."""
-    return [build_github_mcp_config()]
+    """Return configured external MCP servers (GitHub read-only + optional isolated Manim)."""
+    return [build_github_mcp_config(), build_manim_mcp_config()]

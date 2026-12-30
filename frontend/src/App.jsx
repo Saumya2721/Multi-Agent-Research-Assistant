@@ -58,6 +58,7 @@ export default function App() {
   const [view, setView] = useState("dashboard"); // "dashboard" | "objectives" | "findings" | "updates" | "memories"
   const [returnView, setReturnView] = useState("dashboard");
   const [maxPapersLimit, setMaxPapersLimit] = useState(4);
+  const [manimRenderEnabled, setManimRenderEnabled] = useState(false);
   const [unreadUpdates, setUnreadUpdates] = useState(0);
   const [activeRunId, setActiveRunId] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -180,6 +181,9 @@ export default function App() {
     getConfigLimits()
       .then((cfg) => {
         if (cfg?.default_max_papers) setMaxPapersLimit(Number(cfg.default_max_papers));
+        if (typeof cfg?.manim_render_enabled === "boolean") {
+          setManimRenderEnabled(cfg.manim_render_enabled);
+        }
       })
       .catch(() => {
         // Keep safe default (4)
@@ -746,6 +750,7 @@ export default function App() {
               ? "Updates"
               : "Dashboard"
           }
+          manimRenderEnabled={manimRenderEnabled}
           onBack={() => {
             setActiveRunId(null);
             setView(returnView);

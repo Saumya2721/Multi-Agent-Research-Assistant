@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   BookOpen,
   Check,
+  Clapperboard,
   Copy,
   Download,
   FileText,
@@ -17,6 +18,7 @@ import {
   Trash2,
 } from "lucide-react";
 import EvidenceSummaryBar from "../components/EvidenceSummaryBar.jsx";
+import ExplainerPanel from "../components/ExplainerPanel.jsx";
 import FollowUpChat from "../components/FollowUpChat.jsx";
 import PaperCard from "../components/PaperCard.jsx";
 import PipelineStepper from "../components/PipelineStepper.jsx";
@@ -37,6 +39,7 @@ export default function RunDetailPage({
   chatLoading,
   error,
   backLabel = "Dashboard",
+  manimRenderEnabled = false,
   onBack,
   onChatInputChange,
   onChatSubmit,
@@ -303,6 +306,13 @@ export default function RunDetailPage({
             >
               <MessageSquare size={15} /> Follow-up Chat ({messages.length})
             </button>
+            <button
+              type="button"
+              className={`tab-btn ${tab === "explainer" ? "active" : ""}`}
+              onClick={() => setTab("explainer")}
+            >
+              <Clapperboard size={15} /> Explainer
+            </button>
           </div>
 
           {tab === "report" && showSimplified && effectiveSimplified && (
@@ -503,6 +513,14 @@ export default function RunDetailPage({
               onEditMessage={onEditMessage}
               onQuickChip={onQuickChip}
               loading={chatLoading}
+            />
+          )}
+          {tab === "explainer" && run && (
+            <ExplainerPanel
+              runId={run.id}
+              papers={report.papers || []}
+              defaultLevel={activeLevel}
+              manimRenderEnabled={manimRenderEnabled}
             />
           )}
         </>

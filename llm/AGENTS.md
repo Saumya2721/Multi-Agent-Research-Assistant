@@ -21,7 +21,7 @@ Rules and non-obvious invariants for `llm/` (LangGraph pipeline, agents, Jev, sc
 
 - Never mutate `llm.core.config.settings` at runtime per request.
 - Never replace deterministic fallbacks (`citation_judge`, heuristic breadth check, extractive rolling summary, keyword findings search) — tests and outages depend on them.
-- Keep Manim explainer (`MC3`) and REA exchange out of `llm/` until explicitly requested.
+- Keep REA exchange out of `llm/` until explicitly requested. Never execute generated Manim scripts in `llm/`, FastAPI, or the worker — keep `explainer/validator.py` strictly deterministic.
 - Keep `llm/tests/` 100% offline (mock `ChatGroq`, `JevDecisionClient`, `requests`, and Supabase).
 
 ## Required Checks

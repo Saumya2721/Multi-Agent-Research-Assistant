@@ -16,6 +16,7 @@ backend/
 │   ├── memory_routes.py      # Long-term memories CRUD & GDPR export (admins excluded)
 │   ├── objectives_routes.py  # Persistent objectives, findings search/versions/revoke, updates feed
 │   ├── documents_routes.py   # User PDF uploads (/runs/from-document, /objectives/{id}/documents)
+│   ├── explainer_routes.py   # Manim storyboard, AST-validated .py script, optional MCP MP4 render
 │   ├── schemas.py            # Pydantic v2 request/response models
 │   └── API.md                # Full HTTP contract & flow diagrams
 ├── core/
@@ -35,7 +36,7 @@ backend/
 │   ├── documents.py          # PDF validation, sanitized filenames, single-doc pipeline runner
 │   ├── notifications.py      # NotificationChannel (InApp + optional Gmail API OAuth sender)
 │   └── research.py           # Thin wrapper importing llm/ entry points
-└── tests/                    # Offline hermetic unit tests (13 test files)
+└── tests/                    # Offline hermetic unit tests (14 test files)
 ```
 
 ## Architecture & How It Works

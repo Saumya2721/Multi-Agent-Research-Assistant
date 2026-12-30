@@ -547,3 +547,47 @@ class ResearchUpdateResponse(BaseModel):
     notification_sent_at: datetime | str | None = None
     read_at: datetime | str | None = None
     created_at: datetime | str
+
+
+# ── Manim Code & Video Explainer Schemas (Module V2 / MC3) ───────────────────
+
+
+class CreateExplainerRequest(BaseModel):
+    paper_id: str | None = Field(default=None, max_length=256)
+    expertise_level: Literal["beginner", "intermediate", "advanced"] | None = None
+    use_latex: bool = False
+    max_chunks: int = Field(default=6, ge=2, le=8)
+
+
+class UpdateExplainerRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+    storyboard: dict[str, Any] | None = None
+    manim_code: str | None = Field(default=None, max_length=60000)
+    use_latex: bool | None = None
+    regenerate_code: bool = False
+
+
+class RenderExplainerRequest(BaseModel):
+    quality: Literal["low", "medium", "high"] = "low"
+
+
+class ExplainerResponse(BaseModel):
+    id: str
+    run_id: str
+    paper_id: str | None = None
+    expertise_level: str = "intermediate"
+    use_latex: bool = False
+    title: str
+    storyboard: dict[str, Any] = Field(default_factory=dict)
+    manim_code: str = ""
+    scene_class: str = "PaperExplainer"
+    validation_status: Literal["valid", "invalid"] = "invalid"
+    validation_errors: list[str] = Field(default_factory=list)
+    validation_warnings: list[str] = Field(default_factory=list)
+    pipeline_methods: dict[str, str] = Field(default_factory=dict)
+    render_status: Literal["not_requested", "queued", "rendering", "ready", "failed", "unavailable"] = "not_requested"
+    render_error: str | None = None
+    video_storage_path: str | None = None
+    duration_seconds: int = 0
+    created_at: datetime | str
+    updated_at: datetime | str

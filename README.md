@@ -22,7 +22,8 @@ A multi-user academic research platform built around a **multi-stage agentic Lan
 - **User PDF Upload**: Stream-validated `.pdf` upload (`413` early rejection, raw bytes never stored on disk, extracted payload isolated in `run_upload_payloads`, processed asynchronously via the worker).
 - **Editorial Research Workbench UI**: Warm archival paper palette, serif/sans/mono typography, persistent left navigation rail (responsive collapse), `⌘K` command palette, live 5-stage progress stepper, interactive coverage/claim filter bars, context-budget meter, two-column auth layout, accessible focus states, and reduced-motion support.
 - **Auth & RBAC**: HttpOnly cookie JWT sessions, email verification, password reset, Google OAuth (PKCE), rate limiting, and admin user/settings management.
-- **MCP Client Only**: Safely consumes external MCP servers through an allowlist-only policy layer (read-only GitHub MCP integrated; Manim MCP on hold). Never acts as an MCP server.
+- **Manim Code & Video Explainer (`MC3`)**: 4-agent chunk-first pipeline (**Chunk Curator** → **Storyboard Director** → **Manim Code Architect** → deterministic **AST Safety Reviewer**). Generates editable storyboards and runnable LaTeX-free Manim CE `.py` scripts immediately; optional isolated `streamable_http` Manim MCP rendering (`ENABLE_MCP_MANIM=false` default) outputs MP4s to private Supabase Storage.
+- **MCP Client Only**: Safely consumes external MCP servers through an allowlist-only policy layer (read-only GitHub MCP & optional isolated Manim MCP). Never acts as an MCP server.
 
 ## System Architecture
 
